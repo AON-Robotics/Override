@@ -11,6 +11,7 @@ class DifferentialDrive : public Drivetrain {
   bool commandPath(double left, double right) override;
 
   bool stopPathMotors() override;
+  void resetPathSlew() override;
 
  private:
   SmartMotorGroup leftMotors;
@@ -56,7 +57,7 @@ class DifferentialDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
-  /// @brief Translates to the target, then aligns its heading after successful arrival.
+  /// @brief Moves toward the target, then turns to its heading.
   /// @param pose Target in inches and clockwise degrees.
   /// @note Configured odometry is required.
   void goToPose(const Pose &pose) override; // TODO: add optional `settle` boolean

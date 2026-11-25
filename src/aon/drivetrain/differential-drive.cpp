@@ -1,5 +1,6 @@
 #include "../../../include/aon/drivetrain/differential-drive.hpp"
 #include <array>
+#include <cstdio>
 #include <new>
 #include <type_traits>
 
@@ -10,6 +11,7 @@ namespace aon {
 class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
   using Status = PurePursuit::Status;
   static_assert(std::atomic<uint32_t>::is_always_lock_free &&
+                std::atomic<PathOwner>::is_always_lock_free &&
                 std::atomic<pros::task_t>::is_always_lock_free,
                 "Callback mailboxes require lock-free epoch/task atomics");
   static_assert(std::is_trivially_copyable<Pose>::value,
@@ -23,6 +25,14 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
   std::atomic<pros::task_t> callbackTask{nullptr};
   pros::task_t executor = nullptr;
   std::atomic<uint32_t> stopRequested{0}, stopCompleted{0};
+  std::atomic<bool> stopSucceeded{true};
+  static constexpr uint32_t stopTimeoutMs = 250;
+
+  bool stopFailed() {
+    drive.pathOwner.store(PathOwner::FAULT);
+    drive.pathStatus.store(Status::CONTROL_FAILURE);
+    return false;
+  }
 
   struct Request {
     std::atomic<uint32_t> token{FREE};
@@ -58,7 +68,9 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       if (stop != stopCompleted.load()) {
         std::lock_guard<pros::Mutex> lock(drive.pathCommandMutex);
         drive.pathCancelGeneration.fetch_add(1);
-        if (!drive.stopPathMotors()) drive.pathMotorFailure = true;
+        const bool stopped = drive.stopPathMotors();
+        stopSucceeded.store(stopped);
+        if (!stopped) { drive.pathMotorFailure = true; stopFailed(); }
         stopCompleted.store(stop);
       }
       reclaim(request.token);
@@ -70,7 +82,12 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       PathResult result;
       result.status=result.translationStatus=Status::CANCELLED;
       request.capture=PathTrace{};
-      if (!stale(token)) {
+      PathOwner owner = PathOwner::MANUAL;
+      const bool acquired = !stale(token) &&
+          drive.pathOwner.compare_exchange_strong(owner,PathOwner::PATH);
+      bool executed = false;
+      if (acquired && !stale(token) &&
+          request.generation==drive.pathCancelGeneration.load()) {
         try {
           // Allocation and configuration copying belong to the durable owner.
           std::vector<Pose> path(request.points.begin(),request.points.begin()+request.count);
@@ -85,16 +102,25 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
           const uint32_t budget=spent>=request.timeoutMs ? 0 : request.timeoutMs-spent;
           // Recheck after preparation: a mode change must not lend a new epoch
           // to an old READY request. Mode handoff also waits for this scope.
-          if (!stale(token)) {
+          if (!stale(token) && request.generation==drive.pathCancelGeneration.load()) {
+            executed = true;
             result=drive.executePath(path,budget,caps,request.reversed,
                 request.hasTrace ? &request.capture : nullptr,request.generation);
           }
         } catch (...) {
-          drive.stop();
+          executed = true;
+          std::lock_guard<pros::Mutex> lock(drive.pathCommandMutex);
+          if (!drive.stopPathMotors()) { drive.pathMotorFailure = true; stopFailed(); }
           result.status=result.translationStatus=Status::CONTROL_FAILURE;
           drive.pathStatus.store(Status::CONTROL_FAILURE);
         }
       }
+      if (acquired && !executed) {
+        owner = PathOwner::PATH;
+        drive.pathOwner.compare_exchange_strong(owner,PathOwner::MANUAL);
+      }
+      if (drive.pathOwner.load()==PathOwner::FAULT)
+        result.status=Status::CONTROL_FAILURE;
       result.elapsedMs=uint32_t(pros::millis()-request.submittedAt);
       request.capture.status=result.status;
       request.capture.translationStatus=result.translationStatus;
@@ -122,7 +148,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       PathTrace* trace) override {
     PathResult rejected;
     rejected.status=Status::CONTROL_FAILURE;
-    if (!ready.load()) return rejected;
+    if (!ready.load() || drive.pathOwner.load()==PathOwner::FAULT) return rejected;
     const uint32_t identity=stamp();
     const uint32_t generation=drive.pathCancelGeneration.load();
     uint32_t free=FREE;
@@ -151,31 +177,47 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       trace->samples=storage; trace->capacity=capacity;
       for (size_t i=0;i<trace->size;++i) storage[i]=request.samples[i];
     }
+    // Only the surviving caller may reset manual state after terminal zeros.
+    if (drive.pathOwner.load()==PathOwner::PATH &&
+        generation==drive.pathCancelGeneration.load()) {
+      drive.resetPathSlew();
+      PathOwner owner = PathOwner::PATH;
+      drive.pathOwner.compare_exchange_strong(owner,PathOwner::MANUAL);
+    }
     request.token.store(FREE);
     return result;
   }
-  void stopAndWait() override {
-    if (!ready.load()) return;
+  bool stopAndWait() override {
+    const auto owner = drive.pathOwner.exchange(PathOwner::STOPPING);
+    if (owner==PathOwner::FAULT || !ready.load()) return stopFailed();
+    const uint32_t started = pros::millis();
     const uint32_t ticket = stopRequested.fetch_add(1) + 1;
     // Outstanding stops must span fewer than 2^31 tickets across rollover.
-    while (int32_t(stopCompleted.load() - ticket) < 0) wait();
+    while (int32_t(stopCompleted.load() - ticket) < 0) {
+      if (uint32_t(pros::millis()-started)>=stopTimeoutMs) return stopFailed();
+      wait();
+    }
+    if (!stopSucceeded.load() || uint32_t(pros::millis()-started)>=stopTimeoutMs ||
+        drive.pathOwner.load()==PathOwner::FAULT)
+      return stopFailed();
+    drive.resetPathSlew();
+    PathOwner stopping = PathOwner::STOPPING;
+    return drive.pathOwner.compare_exchange_strong(stopping,PathOwner::MANUAL) || stopFailed();
   }
-  void beginMode() override {
-    // Only actual framework callback entry may prove its predecessor gone.
+  bool beginMode() override {
+    // Only framework callback entry proves its predecessor can no longer write.
+    const auto owner = drive.pathOwner.exchange(PathOwner::STOPPING);
     callbackTask.store(pros::c::task_get_current());
     callbackEpoch.fetch_add(1);
     drive.pathEnabled.store(false);
     drive.pathCancelGeneration.fetch_add(1);
-    if (!ready.load()) return;
-    stopAndWait();
-    // Do not enable a new motion owner before old execution releases its locks
-    // and storage. DONE is safe: only its caller/result copy remains.
-    while (true) {
-      reclaim(request.token);
-      const auto phase=request.token.load()&phaseMask;
-      if (phase==FREE || phase==DONE) break;
-      wait();
+    reclaim(request.token);
+    if (owner==PathOwner::FAULT) return stopFailed();
+    if (owner==PathOwner::MANUAL) {
+      PathOwner stopping = PathOwner::STOPPING;
+      return drive.pathOwner.compare_exchange_strong(stopping,PathOwner::MANUAL) || stopFailed();
     }
+    return stopAndWait();
   }
 };
 
@@ -183,18 +225,23 @@ bool Drivetrain::initializePathWorker() {
   if (pathWorkerRequired) return pathWorkerStarted;
   pathWorkerRequired=true;
   auto* worker=new(std::nothrow) PersistentPathWorker(*this);
-  if (!worker) { pathEnabled.store(false); pathStatus.store(PurePursuit::Status::CONTROL_FAILURE); return false; }
+  if (!worker) { pathOwner.store(PathOwner::FAULT); pathEnabled.store(false); pathStatus.store(PurePursuit::Status::CONTROL_FAILURE); return false; }
   pathWorker.reset(worker);
   const bool started=worker->start();
   pathWorkerStarted=started;
-  if (!started) { pathEnabled.store(false); pathStatus.store(PurePursuit::Status::CONTROL_FAILURE); }
+  if (!started) { pathOwner.store(PathOwner::FAULT); pathEnabled.store(false); pathStatus.store(PurePursuit::Status::CONTROL_FAILURE); }
   return started;
 }
 
-void Drivetrain::stopPath() { if (pathWorker) pathWorker->beginMode(); }
+bool Drivetrain::stopPath() {
+  const bool stopped = pathWorker ? pathWorker->beginMode() : pathOwner.load()!=PathOwner::FAULT;
+  if (!stopped) std::printf("Path stop failed or timed out; drive disabled\n");
+  return stopped;
+}
 
 PurePursuit::Status Drivetrain::publishPath(uint32_t generation, double left, double right) {
   std::lock_guard<pros::Mutex> lock(pathCommandMutex);
+  if (pathOwner.load()==PathOwner::FAULT) return PurePursuit::Status::CONTROL_FAILURE;
   if (!pathEnabled.load() || pathCancelGeneration.load() != generation)
     return PurePursuit::Status::CANCELLED;
   if (pathMotorFailure || !commandPath(left,right)) {
@@ -205,21 +252,23 @@ PurePursuit::Status Drivetrain::publishPath(uint32_t generation, double left, do
 }
 
 void Drivetrain::stop() {
-  // Revoke admission before waiting so the publishing task cannot repeatedly
-  // reacquire the mutex with further commands while a stop is pending.
   pathCancelGeneration.fetch_add(1);
   if (pathWorkerStarted && !pathWorker->ownsExecution()) {
-    pathWorker->stopAndWait();
+    if (pathOwner.load()!=PathOwner::MANUAL) { pathWorker->stopAndWait(); return; }
+    // Ordinary stops stay on the caller; it must not retain a worker-owned lock.
+    if (stopPathMotors()) resetPathSlew();
+    else { pathOwner.store(PathOwner::FAULT); pathStatus.store(PurePursuit::Status::CONTROL_FAILURE); }
     return;
   }
   std::lock_guard<pros::Mutex> lock(pathCommandMutex);
-  if (!stopPathMotors()) pathMotorFailure = true;
+  if (!stopPathMotors()) { pathMotorFailure = true; pathOwner.store(PathOwner::FAULT); }
+  else if (!pathWorkerStarted) resetPathSlew();
 }
 
 void Drivetrain::cancelPath() {
   pathCancelGeneration.fetch_add(1);
   if (pathWorkerStarted && !pathWorker->ownsExecution()) {
-    pathWorker->stopAndWait();
+    if (pathOwner.load()!=PathOwner::MANUAL) pathWorker->stopAndWait();
     return;
   }
   std::lock_guard<pros::Mutex> lock(pathCommandMutex);
@@ -231,18 +280,14 @@ void Drivetrain::setPathEnabled(bool enabled) {
     pathCancelGeneration.fetch_add(1);
   }
   if (pathWorkerStarted && !pathWorker->ownsExecution()) {
-    if (!enabled) pathWorker->stopAndWait();
-    pathEnabled.store(enabled);
+    if (!enabled && pathOwner.load()!=PathOwner::MANUAL) pathWorker->stopAndWait();
+    pathEnabled.store(enabled && pathOwner.load()!=PathOwner::FAULT);
     return;
   }
   std::lock_guard<pros::Mutex> lock(pathCommandMutex);
-  // Revoke again at the serialized boundary: an overlapping enable may have
-  // admitted a request carrying the first revocation's generation while this
-  // disable waited. That request must stay cancelled after a later enable.
-  // The pre-lock revocation still interrupts earlier requests immediately.
   if (!enabled) pathCancelGeneration.fetch_add(1);
-  pathEnabled.store(enabled);
-  if (!enabled && !stopPathMotors()) pathMotorFailure = true;
+  pathEnabled.store(enabled && pathOwner.load()!=PathOwner::FAULT);
+  if (!enabled && !stopPathMotors()) { pathMotorFailure = true; pathOwner.store(PathOwner::FAULT); }
 }
 
 Drivetrain::PathResult Drivetrain::followPath(const std::vector<Pose>& path, uint32_t timeoutMs,
@@ -250,8 +295,10 @@ Drivetrain::PathResult Drivetrain::followPath(const std::vector<Pose>& path, uin
     PathTrace* trace) {
   if (pathWorker && !pathWorker->ownsExecution())
     return pathWorker->follow(path, timeoutMs, caps, reversed, trace);
-  return executePath(path, timeoutMs, caps, reversed, trace,
-                     pathCancelGeneration.load());
+  const auto result = executePath(path, timeoutMs, caps, reversed, trace,
+                                  pathCancelGeneration.load());
+  if (pathOwner.load()!=PathOwner::FAULT) resetPathSlew();
+  return result;
 }
 
 void Drivetrain::follow(const std::vector<Pose>& path) { (void)followPath(path); }
@@ -274,7 +321,13 @@ bool DifferentialDrive::stopPathMotors() {
 }
 
 
+void DifferentialDrive::resetPathSlew() {
+  leftMotors.resetSlew();
+  rightMotors.resetSlew();
+}
+
 void DifferentialDrive::tank(const double &left, const double &right){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->leftMotors.move_velocity(left);
   this->rightMotors.move_velocity(right);
 }
@@ -350,7 +403,7 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
     PathTrace* trace, uint32_t generation) {
   using Status = PurePursuit::Status;
   PathResult result;
-  if (pathWorkerRequired && !pathWorker) {
+  if (pathOwner.load()==PathOwner::FAULT || (pathWorkerRequired && !pathWorker)) {
     result.status = Status::CONTROL_FAILURE;
     return result;
   }
@@ -385,10 +438,10 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
     // Publish terminal status only after both zero attempts have completed.
     // A failed terminal write must not be reported as settled success.
     const bool stopped = stopPathMotors();
-    if (!stopped) pathMotorFailure = true;
+    if (!stopped) { pathMotorFailure = true; pathOwner.store(PathOwner::FAULT); }
     if (pathCancelGeneration.load() != generation && status != Status::CONTROL_FAILURE)
       status = Status::CANCELLED;
-    if (pathMotorFailure) status = Status::CONTROL_FAILURE;
+    if (pathMotorFailure || pathOwner.load()==PathOwner::FAULT) status = Status::CONTROL_FAILURE;
     const uint32_t finished = pros::millis();
     // Cooperative I/O may overrun a budget. Once writes return, a known
     // expired deadline must not become SUCCESS; stop errors/cancellation win.

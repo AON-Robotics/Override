@@ -28,8 +28,8 @@ class Drivetrain {
     virtual bool ownsExecution() const = 0;
     virtual PathResult follow(const std::vector<Pose>&, uint32_t,
         const std::vector<double>&, bool, PathTrace*) = 0;
-    virtual void stopAndWait() = 0;
-    virtual void beginMode() = 0;
+    virtual bool stopAndWait() = 0;
+    virtual bool beginMode() = 0;
   };
   class PersistentPathWorker;
   std::unique_ptr<PathWorker> pathWorker;
@@ -41,8 +41,9 @@ class Drivetrain {
   /// @pre Keep the drive and its motor groups alive until application shutdown.
   bool initializePathWorker();
   /// Cancel the old path and await worker stopping. Call only at callback entry.
-  /// Waiting callbacks hold no application locks and may be deleted by PROS.
-  void stopPath();
+  /// Returns false on stop failure or after 250ms; drive stays gated until restart.
+  /// Idle entry returns immediately. Waiting callbacks hold no application locks.
+  bool stopPath();
 
   /// @brief This struct holds the factors by which inputs will be scaled when driving during `turbo` and `!turbo` states
   struct SpeedFactors {
@@ -86,9 +87,10 @@ class Drivetrain {
   std::atomic<uint32_t> pathCancelGeneration{0};
   std::atomic<bool> pathEnabled{true}; // lifecycle admission; direct/manual API starts enabled
   std::atomic<bool> pathActive{false};
+  enum class PathOwner { MANUAL, PATH, STOPPING, FAULT };
+  std::atomic<PathOwner> pathOwner{PathOwner::MANUAL};
   std::atomic<PurePursuit::Status> pathStatus{PurePursuit::Status::IDLE};
 
-  // Lock order: drivetrain command mutex, then an individual motor-group mutex.
   // Hold only for generation/state changes and finite all-group motor writes;
   // never across pose reads, controller computation, delays or user callbacks.
   // Kernel scheduling and motor I/O still prevent a hard real-time guarantee.
@@ -98,6 +100,7 @@ class Drivetrain {
   // These virtual transport hooks run with pathCommandMutex held. Overrides
   // must not reenter stop/cancel/publish or acquire this mutex through tank().
   virtual bool stopPathMotors() { this->motors(0); return true; }
+  virtual void resetPathSlew() {} // caller-owned, after accepted terminal zeros
 
   PurePursuit::Status publishPath(uint32_t generation, double left, double right);
 
@@ -324,7 +327,9 @@ class Drivetrain {
   /// explicit request; it never revives a cancelled request. Raw driver commands
   /// and legacy motion APIs remain caller-owned and are not gated by this flag.
   void setPathEnabled(bool enabled);
-  PurePursuit::Status getPathStatus() const { return pathStatus.load(); }
+  PurePursuit::Status getPathStatus() const {
+    return pathOwner.load()==PathOwner::FAULT ? PurePursuit::Status::CONTROL_FAILURE : pathStatus.load();
+  }
 
   /// @brief Configures the general settings for the motors
   /// @param brakeMode The braking paradigm we will use, usually `holding` for
