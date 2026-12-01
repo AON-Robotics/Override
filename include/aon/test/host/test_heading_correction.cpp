@@ -12,18 +12,27 @@ struct Sim {
   double h, w = 0, gain = 1.5, tau = 0.08;   // true heading (continuous), rate deg/s
   std::uint32_t t = 0;
   double cmd = 0, maxAbsCmd = 0, peakOvershoot = 0, target = 0, startSign = 0;
-  int stopCalls = 0; bool stuck = false;
+  int stopCalls = 0, rotatesAfterCancel = 0; bool stuck = false, cancelFlag = false;
+  std::uint32_t freezeFrom = 0xFFFFFFFFu, freezeUntil = 0xFFFFFFFFu;  // odometry stops publishing in [from, until)
+  std::uint32_t cancelOnReadAt = 0xFFFFFFFFu;                         // safety task fires DURING the heading read
+  double lastDeg = 0; std::uint32_t lastStamp = 0;
   std::function<bool(std::uint32_t)> cancelWhen = [](std::uint32_t) { return false; };
   std::function<bool(std::uint32_t)> sensorBad = [](std::uint32_t) { return false; };
   explicit Sim(double h0) : h(h0) {}
   std::uint32_t nowMs() { return t; }
-  double headingDeg() {
-    if (sensorBad(t)) return NAN;
-    double r = std::fmod(h, 360.0); return r < 0 ? r + 360.0 : r;   // odometry-like 0..360
+  HeadingSample headingSample() {
+    if (t >= cancelOnReadAt) cancelFlag = true;   // happens during the read, after the loop's first cancel check
+    const bool frozen = t >= freezeFrom && t < freezeUntil;
+    if (!frozen) { double r = std::fmod(h, 360.0); lastDeg = r < 0 ? r + 360.0 : r; lastStamp = t; }
+    HeadingSample s;
+    s.valid = !sensorBad(t);                      // `valid` stays true while frozen: odometry's own freshness window is long
+    s.degrees = s.valid ? lastDeg : NAN;
+    s.stampMs = lastStamp;
+    return s;
   }
-  void rotate(double rpm) { cmd = rpm; maxAbsCmd = std::max(maxAbsCmd, std::fabs(rpm)); }
+  void rotate(double rpm) { if (cancelFlag && rpm != 0) ++rotatesAfterCancel; cmd = rpm; maxAbsCmd = std::max(maxAbsCmd, std::fabs(rpm)); }
   void stop() { cmd = 0; ++stopCalls; }
-  bool cancelled() { return cancelWhen(t); }
+  bool cancelled() { return cancelFlag || cancelWhen(t); }
   void delayMs(std::uint32_t ms) {
     for (std::uint32_t i = 0; i < ms; i++) {
       double wt = stuck ? 0 : gain * cmd;
@@ -128,7 +137,8 @@ int main() {
     r = run(s, 90, cfg(), MovementStatus::CANCELLED); CHECK(r == HeadingResult::SKIPPED, "cancelled -> skipped");
     r = run(s, 90, cfg(), MovementStatus::STALLED); CHECK(r == HeadingResult::SKIPPED && s.maxAbsCmd == 0, "stalled -> skipped");
     r = run(s, 90, cfg(), MovementStatus::POSE_LOST); CHECK(r == HeadingResult::SKIPPED && s.maxAbsCmd == 0, "pose lost -> skipped");
-    CHECK(std::string(toString(MovementStatus::POSE_LOST)) == "POSE_LOST" && std::string(toString(MovementStatus::TIMEOUT)) == "TIMEOUT", "toString(MovementStatus)"); }
+    CHECK(std::string(toString(MovementStatus::POSE_LOST)) == "POSE_LOST" && std::string(toString(MovementStatus::TIMEOUT)) == "TIMEOUT" && std::string(toString(MovementStatus::INVALID_TARGET)) == "INVALID_TARGET", "toString(MovementStatus)");
+    r = run(s, 90, cfg(), MovementStatus::INVALID_TARGET); CHECK(r == HeadingResult::SKIPPED && s.maxAbsCmd == 0, "invalid target -> skipped"); }
  
   printf("-- 8 sequential corrections --\n");
   { Sim s(0); double ts[] = {90, 180, 0}; int ok = 0;
@@ -163,6 +173,32 @@ int main() {
     Sim e(0.5); c = cfg(); c.settleMs = 140; c.timeoutMs = 140;   // invalid: can never succeed
     r = run(e, 0, c);
     CHECK(r == HeadingResult::INVALID_PARAMS, "settle >= timeout must be rejected, got %s", toString(r)); }
+ 
+  printf("-- review: cancellation is re-checked after the heading read --\n");
+  { // The safety task fires DURING the read at t=100: no turn may be sent afterwards.
+    Sim s(0); s.cancelOnReadAt = 100; auto r = run(s, 90);
+    CHECK(r == HeadingResult::CANCELLED, "got %s", toString(r));
+    CHECK(s.rotatesAfterCancel == 0, "%d motor command(s) issued after the cancel", s.rotatesAfterCancel);
+    CHECK(s.cmd == 0 && s.stopCalls == 1, "motors not stopped exactly once");
+    // The sample that would complete settling arrives with a cancel: must be CANCELLED, never SUCCESS.
+    Sim e(0.5); e.cancelOnReadAt = 160; r = run(e, 0);
+    CHECK(r == HeadingResult::CANCELLED, "settling sample + cancel must be CANCELLED, got %s at %u ms", toString(r), e.t); }
+ 
+  printf("-- review: stale cached heading cannot confirm settlement --\n");
+  { // In tolerance from the start; odometry stops publishing at t=100 but still reports `valid`.
+    // Old behaviour: the cached angle counted toward settling and SUCCESS arrived at t=160.
+    Sim s(0.5); s.freezeFrom = 100; auto r = run(s, 0);
+    CHECK(r != HeadingResult::SUCCESS, "stale heading produced SUCCESS at %u ms", s.t);
+    CHECK(r == HeadingResult::INVALID_SENSOR, "stopped updates should end as INVALID_SENSOR, got %s", toString(r));
+    CHECK(s.cmd == 0 && s.stopCalls == 1, "motors not stopped");
+    // Updates stop for 160 ms, then resume: the window restarts at the first new sample.
+    Sim g(0.5); g.freezeFrom = 100; g.freezeUntil = 240; r = run(g, 0);
+    CHECK(r == HeadingResult::SUCCESS, "should recover after updates resume, got %s", toString(r));
+    CHECK(g.t >= 390, "settle window spanned the outage: succeeded at %u ms", g.t); }
+ 
+  printf("-- review: sample-age config is validated --\n");
+  { Sim s(0); auto c = cfg(); c.maxSampleAgeMs = 10; c.loopMs = 20;
+    CHECK(run(s, 90, c) == HeadingResult::INVALID_PARAMS, "maxSampleAgeMs < loopMs must be rejected"); }
  
   printf("\n%d checks, %d failed\n", checks, fails);
   return fails != 0;

@@ -83,19 +83,35 @@ class Drivetrain {
 
   // Arrival tolerances (inches)
   // This value is to be passed to pure persuit
-  static constexpr double FOLLOW_ARRIVAL_TOLERANCE_INCHES = 0.5;
+  static constexpr double FOLLOW_ARRIVAL_TOLERANCE_INCHES = 2.5;
   // Placeholder value
   static constexpr double GO_TO_POSE_ARRIVAL_TOLERANCE_INCHES = 0.5;
+
+  static bool isFinitePose(const Pose& p) {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.theta);
+  }
+
+  /// Saturating double -> uint32 milliseconds. NaN and negatives give 0; huge values give UINT32_MAX.
+  static std::uint32_t toTimeoutMs(double ms) {
+    if (!(ms > 0.0)) return 0;
+    if (ms >= static_cast<double>(UINT32_MAX)) return UINT32_MAX;
+    return static_cast<std::uint32_t>(ms);
+  }
 
   protected:
 
   struct HeadingIo{
     Drivetrain& drive;
     std::uint32_t nowMs() { return pros::millis(); }
-
-    double headingDeg() {
-      const double heading = drive.odometry->getDegrees();
-      return (std::isfinite(heading) && drive.odometry->isImuFusing()) ? heading : NAN;
+    
+    // One lock: value, validity and stamp describe the same sample.
+    HeadingSample headingSample() {
+      const Odometry::HeadingSample s = drive.odometry->getHeadingSample();
+      HeadingSample out;
+      out.degrees = s.degrees;
+      out.valid = s.valid;
+      out.stampMs = s.stampMs;
+      return out;
     }
 
     void rotate(double rpm) { drive.rotate(rpm); }
@@ -124,12 +140,16 @@ class Drivetrain {
   /// Follows `path`, then (only if arrival was verified) aligns to the path's final heading.
   /// An invalid `cfg` is reported as INVALID_PARAMS after the move, not before it.
   AlignedMove followAndAlign(const std::vector<Pose>& path, const HeadingCorrectionConfig& cfg) {
+    for (const Pose& p : path) {
+      if (!isFinitePose(p)) { stop(); return {MovementStatus::INVALID_TARGET, HeadingResult::SKIPPED}; }
+    }
     const MovementStatus movement = follow(path);
     const double target = path.empty() ? 0.0 : path.back().theta;   // unused if the movement failed
     return {movement, correctHeading(target, cfg, movement)};
   }
 
   AlignedMove goToPoseAndAlign(const Pose& pose, const HeadingCorrectionConfig& cfg) {
+    if (!isFinitePose(pose)) { stop(); return {MovementStatus::INVALID_TARGET, HeadingResult::SKIPPED}; }
     const MovementStatus movement = goToPose(pose);
     return {movement, correctHeading(pose.theta, cfg, movement)};
   }
@@ -833,10 +853,11 @@ class Drivetrain {
   }
 
 
-  protected:
+  public:
   /// Shared motion-profile goToPose for holonomic drives (X, H, Mecanum).
   /// Ends on POSITION only; heading is steered during the move but is the caller's job to verify.
    MovementStatus goToPoseProfiled(const Pose& target) {
+    if (!isFinitePose(target)) { stop(); return MovementStatus::INVALID_TARGET; }
     if (isCancelled()) { stop(); return MovementStatus::CANCELLED; }
     if (!hasFreshPose()) { stop(); return MovementStatus::POSE_LOST; }
 
@@ -855,7 +876,7 @@ class Drivetrain {
     // Timeout reuses the formulas already in driveProfiled()/turnProfiled().
     const double ang0 = std::fabs(shortestAngleError(target.theta, start.theta));
     Timer timer;
-    timer.start(std::max<uint32_t>((dist0 / 3.0) * 1E3, std::sqrt(ang0 / 2.0) * 1E3));
+    timer.start(std::max(toTimeoutMs((dist0 / 3.0) * 1E3), toTimeoutMs(std::sqrt(ang0 / 2.0) * 1E3)));
 
     MovementStatus status = MovementStatus::STALLED;
     while (true) {
@@ -905,6 +926,9 @@ class Drivetrain {
   ///       after a timeout). For final alignment use `followAndAlign()`, or `correctHeading(path.back().theta, cfg, status)`.
   virtual MovementStatus follow(const std::vector<Pose>& path) {
     if (path.empty()) { stop(); return MovementStatus::STALLED; }   // nothing to follow: never "success"
+    for (const Pose& p : path) {
+      if (!isFinitePose(p)) { stop(); return MovementStatus::INVALID_TARGET; }
+    }
     if (isCancelled()) { stop(); return MovementStatus::CANCELLED; }
     if (!hasFreshPose()) { stop(); return MovementStatus::POSE_LOST; }
 
@@ -920,7 +944,7 @@ class Drivetrain {
     double lastTime = now;
 
     // Approach distance + path length (length() is ~0 for a one-point path, which is how goToPose reaches here).
-    const uint32_t timeoutMs = (start.distanceTo(path.front()) + math::length(path)) * 1E3;
+    const uint32_t timeoutMs = toTimeoutMs((start.distanceTo(path.front()) + math::length(path)) * 1E3);
     Timer timer;
     timer.start(timeoutMs);
 
