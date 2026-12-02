@@ -5,7 +5,7 @@
  * \brief Contains global logger object to report runtime error or to generate
  * warnings inside internal classes
  * 
- * \note Ported to PROS4 - uses printf/fprintf instead of okapi::Logger
+ * \note Ported to PROS4 - uses printf instead of okapi::Logger
  */
 
 #ifndef AON_TOOLS_LOGGING_HPP_
@@ -19,15 +19,16 @@
 namespace aon::logging {
 
 /// Configuration of global logger
-/// Output at the moment limited to the pros terminal
+/// Route all application log levels through stdout.
 inline void Initialize() {
-  // No initialization needed in PROS4, logging to stdout/stderr is available by default
+  // No initialization needed in PROS4.
 }
 
 /// Log an error inside the project
 /// \param message Message to be added with the error
 static inline void Error(const std::string& message) {
-  std::fprintf(stderr, "[ERROR] %s\n", message.c_str());
+  // PROS always transmits stderr, even with the debug stream switched off.
+  std::printf("[ERROR] %s\n", message.c_str());
 }
 
 /// Log a warning inside the project

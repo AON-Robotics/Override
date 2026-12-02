@@ -1,6 +1,9 @@
 #include "../include/main.hpp"
 
+#include "aon/coprocessor/coprocessor.hpp"
+
 void initialize() {
+  aon::coprocessor::start();
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);
