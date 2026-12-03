@@ -43,6 +43,8 @@ Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 `aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
 testing mode. Both provide a read-only **PI LINK** screen with separate
 indicators for TX availability, a recent PING ACK, and OTOS freshness.
+The pose readout shows the latest raw OTOS X (forward) and Y (right) in inches
+and clockwise heading in degrees. The readout clears when the stream goes stale.
 The robot starts the coprocessor at boot, before the GUI task. If TX setup
 fails, opening or reopening **PI LINK** retries it.
 

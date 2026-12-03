@@ -79,6 +79,12 @@ void Gui::updatePiLink() {
   } else {
     pros::screen::print(pros::E_TEXT_MEDIUM, 20, 168, "Last ACK RTT  --");
   }
+  if (const auto pose = coprocessor::latestOtosPose()) {
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 195, "OTOS  X %.2f  Y %.2f  H %.2f",
+                        pose->xInches, pose->yInches, pose->headingDegrees);
+  } else {
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 195, "OTOS pose unavailable");
+  }
 }
 
 void Gui::displayAutonMenu() {

@@ -15,6 +15,8 @@ ENABLE_BANNER(false)
 namespace aon::coprocessor {
 namespace {
 
+constexpr std::uint64_t kOtosPoseTimeoutMs = 300;
+
 class SerialTransport {
  public:
   static bool muteConsole() {
@@ -58,6 +60,8 @@ pros::task_t receiveTask = nullptr;
 std::atomic<pros::task_t> transmitTask{nullptr};
 OtosHandler otosHandler = nullptr;
 void* otosContext = nullptr;
+std::optional<OtosMeasurement> latestOtos;
+std::uint64_t lastOtosMs = 0;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
@@ -73,6 +77,8 @@ void receive(void*) {
       void* context;
       {
         std::lock_guard<pros::Mutex> lock(stateMutex);
+        latestOtos = packet.otos;
+        lastOtosMs = nowMs();
         handler = otosHandler;
         context = otosContext;
       }
@@ -138,6 +144,12 @@ LinkStatus linkStatus() {
   auto status = requests.status(nowMs());
   status.txAvailable = transmitTask.load() != nullptr;
   return status;
+}
+
+std::optional<OtosMeasurement> latestOtosPose() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  if (nowMs() - lastOtosMs > kOtosPoseTimeoutMs) return std::nullopt;
+  return latestOtos;
 }
 
 void setOtosHandler(OtosHandler handler, void* context) {

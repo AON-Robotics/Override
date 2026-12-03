@@ -46,6 +46,10 @@ CommandResult commandResult(RequestId id);
 /// recentPingAck is true for 1.5 seconds after a matched PING reply.
 LinkStatus linkStatus();
 
+/// Latest raw OTOS pose received within the last 300 ms.
+/// X is forward and Y is right in inches. Heading is clockwise in degrees.
+std::optional<OtosMeasurement> latestOtosPose();
+
 using OtosHandler = void (*)(void* context, const OtosMeasurement& measurement);
 /// Install the OTOS consumer. It runs in the receiver task and should return
 /// promptly. The context must remain valid for the lifetime of the program.
