@@ -5,13 +5,8 @@
 
 namespace aon {
 
-// Owning GUI instance — type selected at compile time by TESTING_AUTONOMOUS.
-// A single std::unique_ptr<Gui> is used so no redundant reference alias is needed.
-#if TESTING_AUTONOMOUS
+// Both modes share the Data screen. TESTING_AUTONOMOUS exposes the full debug menu.
 std::unique_ptr<Gui> gui = std::make_unique<GuiDebug>();
-#else
-std::unique_ptr<Gui> gui = std::make_unique<Gui>();
-#endif
 
 // Define the autonomousReader unique_ptr
 std::unique_ptr<FunctionReader<int>> autonomousReader =

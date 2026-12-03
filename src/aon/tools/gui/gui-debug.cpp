@@ -1,5 +1,19 @@
 #include "../../../../include/aon/tools/gui/gui-debug.hpp"
+
+#include "aon/coprocessor/coprocessor.hpp"
+#include "aon/tools/gui/ui/gui-layout.hpp"
+
 namespace aon {
+namespace {
+
+const ui::Button autonsButton{0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2 - 1,
+                            BRAIN_SCREEN_HEIGHT - 1, "AUTONS", pros::Color::green};
+const ui::Button dataButton{BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50,
+                           BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1,
+                           TESTING_AUTONOMOUS ? "DEBUG" : "PI LINK", pros::Color::gray};
+constexpr std::uint32_t kPingIntervalMs = 1000;
+
+}  // namespace
 
 // ============================================================================
 // Debug Registration Methods
@@ -179,39 +193,18 @@ void GuiDebug::DisplayDebugMenu() {
 // ============================================================================
 
 void GuiDebug::handleMainMenuTouch(const pros::screen_touch_status_s_t& touchStatus) {
-  if (TESTING_AUTONOMOUS) {
-    // Debug mode: buttons split in half
-    // Check if the "AUTONS" button is pressed (bottom-left corner)
-    if (touchStatus.x < BRAIN_SCREEN_WIDTH / 2 && touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      if (currentScreen != AutonMenu) {
-        pros::screen::set_eraser(pros::Color::black);
-        pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT);
-
-        displayAutonMenu();
-        currentScreen = AutonMenu;
-      }
-    }
-    // Check if the "DEBUG" button is pressed (bottom-right corner)
-    else if (touchStatus.x > BRAIN_SCREEN_WIDTH / 2 && touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      pros::screen::set_eraser(pros::Color::black);
-      pros::screen::erase_rect(BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-      
+  if (autonsButton.isHit(touchStatus.x, touchStatus.y)) {
+    displayAutonMenu();
+    currentScreen = AutonMenu;
+  } else if (dataButton.isHit(touchStatus.x, touchStatus.y)) {
+    if (TESTING_AUTONOMOUS) {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
-      pros::delay(300);
+    } else {
+      DisplayDataMenu();
+      currentScreen = DATA;
     }
-  } else {
-    // Non-debug mode: autons button takes full width
-    // Check if the "AUTONS" button is pressed (full width bottom)
-    if (touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      if (currentScreen != AutonMenu) {
-        pros::screen::set_eraser(pros::Color::black);
-        pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-
-        displayAutonMenu();
-        currentScreen = AutonMenu;
-      }
-    }
+    pros::delay(300);
   }
 }
 
@@ -267,6 +260,7 @@ void GuiDebug::HandleDebugMenuTouch() {
 void GuiDebug::mainLoop() {
   bool lastAutonState = false;
   auto lastScreen = currentScreen;
+  std::uint32_t lastPingMs = pros::millis() - kPingIntervalMs;
   
   while (true) {
     pros::screen_touch_status_s_t TouchStatus = pros::screen::touch_status();
@@ -313,7 +307,15 @@ void GuiDebug::mainLoop() {
       }
     }
 
-    pros::delay(30);
+    if (currentScreen == DATA) {
+      const auto nowMs = pros::millis();
+      if (nowMs - lastPingMs >= kPingIntervalMs) {
+        coprocessor::ping();
+        lastPingMs = nowMs;
+      }
+    }
+
+    pros::delay(TESTING_AUTONOMOUS || currentScreen == DATA ? 30 : 100);
 
     // Redraw only when necessary
     bool screenChanged = (currentScreen != lastScreen);
@@ -376,26 +378,8 @@ void GuiDebug::displayMainMenu() {
     pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, selectedAutonName.c_str());
   }
 
-  if (TESTING_AUTONOMOUS) {
-    // Debug mode: split button bar in half
-    // Draw the "AUTONS" button in the bottom-left corner (half width)
-    pros::screen::set_eraser(pros::Color::green);
-    pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, 60, BRAIN_SCREEN_HEIGHT - 40, "AUTONS");
-
-    // Draw the "DEBUG" button in the bottom-right corner (half width)
-    pros::screen::set_eraser(pros::Color::gray);
-    pros::screen::erase_rect(BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, BRAIN_SCREEN_WIDTH / 2 + 70, BRAIN_SCREEN_HEIGHT - 40, "DEBUG");
-  } else {
-    // Non-debug mode: auton button takes full width
-    pros::screen::set_eraser(pros::Color::green);
-    pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, BRAIN_SCREEN_WIDTH / 2 - 50, BRAIN_SCREEN_HEIGHT - 40, "AUTONS");
-  }
+  autonsButton.draw(pros::E_TEXT_LARGE);
+  dataButton.draw(pros::E_TEXT_LARGE);
 }
 
 // ============================================================================

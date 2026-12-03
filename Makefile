@@ -41,12 +41,6 @@ TEMPLATE_FILES=$(INCDIR)/$(LIBNAME)/*.h $(INCDIR)/$(LIBNAME)/*.hpp
 
 .DEFAULT_GOAL=quick
 
-.PHONY: coprocessor-diagnostic
-coprocessor-diagnostic:
-	$(MAKE) quick SRCDIR=./src/aon/coprocessor BINDIR=./bin/coprocessor-diagnostic \
-		DEPDIR=.d/coprocessor-diagnostic USE_PACKAGE=0 \
-		EXTRA_CXXFLAGS="$(EXTRA_CXXFLAGS) -DAON_COPROCESSOR_DIAGNOSTIC"
-
 ################################################################################
 ################################################################################
 ########## Nothing below this line should be edited by typical users ###########

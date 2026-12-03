@@ -2,14 +2,16 @@
 
 #include "aon/coprocessor/coprocessor.hpp"
 
+#include <array>
 #include <cstddef>
+#include <string_view>
 
 namespace aon::coprocessor {
 
 struct Packet {
   enum class Type { None, Acknowledgment, Otos };
   Type type = Type::None;
-  std::uint32_t id = 0;
+  RequestId acknowledgmentId = 0;
   OtosMeasurement otos{};
 };
 
@@ -25,25 +27,14 @@ class PacketReader {
   bool sawCarriageReturn = false;
 };
 
-class PingRequests {
- public:
-  std::uint32_t queue(std::uint64_t nowMs);
-  std::uint32_t beginSend(std::uint64_t nowMs);
-  void acknowledge(std::uint32_t id, std::uint64_t nowMs);
-  void writeFailed(std::uint32_t id, std::uint64_t nowMs);
-  PingStatus status(std::uint64_t nowMs);
-  bool isConnected(std::uint64_t nowMs) const;
+struct CommandFrame {
+  // The Pi accepts up to 64 data characters followed by LF.
+  std::array<char, 65> bytes{};
+  std::size_t length = 0;
 
- private:
-  void expire(std::uint64_t nowMs);
-  void complete(PingResult result);
-
-  PingStatus counts;
-  std::uint32_t lastId = 0;
-  bool sent = false;
-  std::uint64_t queuedMs = 0;
-  std::uint64_t sentMs = 0;
-  std::uint64_t lastAckMs = 0;
+  std::string_view view() const { return {bytes.data(), length}; }
 };
+
+CommandFrame encodeCommand(Command command, RequestId id);
 
 }  // namespace aon::coprocessor

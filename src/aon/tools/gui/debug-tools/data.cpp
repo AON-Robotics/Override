@@ -1,10 +1,18 @@
 #include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 
+#include <cmath>
+
+#include "aon/tools/gui/ui/gui-layout.hpp"
+
 namespace aon {
 
 // Pagination state for data menu
 static int dataPage = 0;
 static constexpr int DATA_PER_PAGE = 6;
+static const ui::Button variablesButton{BRAIN_SCREEN_WIDTH - 180, 10, BRAIN_SCREEN_WIDTH - 110,
+                                        38, "VARS", pros::Color::orange, pros::Color::black};
+static const ui::Button resetButton{BRAIN_SCREEN_WIDTH - 90, 10, BRAIN_SCREEN_WIDTH - 10,
+                                    38, "RESET", pros::Color::red};
 
 void GuiDebug::DisplayDataMenu() {
   pros::screen::set_eraser(pros::Color::black);
@@ -12,7 +20,7 @@ void GuiDebug::DisplayDataMenu() {
 
   // Title
   pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "DATA");
+  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, TESTING_AUTONOMOUS ? "DATA" : "PI LINK");
 
   // BACK button (top left)
   const int backX1 = 10, backY1 = 10, backX2 = 80, backY2 = 38;
@@ -21,21 +29,10 @@ void GuiDebug::DisplayDataMenu() {
   pros::screen::set_pen(pros::Color::white);
   pros::screen::print(pros::E_TEXT_MEDIUM, backX1 + 8, backY1 + 6, "BACK");
 
-  // VARS button
-  const int varsX1 = BRAIN_SCREEN_WIDTH - 180, varsY1 = 10;
-  const int varsX2 = varsX1 + 70, varsY2 = varsY1 + 28;
-  pros::screen::set_eraser(pros::Color::orange);
-  pros::screen::erase_rect(varsX1, varsY1, varsX2, varsY2);
-  pros::screen::set_pen(pros::Color::black);
-  pros::screen::print(pros::E_TEXT_MEDIUM, varsX1 + 10, varsY1 + 6, "VARS");
-
-  // RESET button (top right)
-  const int resetX1 = BRAIN_SCREEN_WIDTH - 90, resetY1 = 10;
-  const int resetX2 = resetX1 + 80, resetY2 = resetY1 + 28;
-  pros::screen::set_eraser(pros::Color::red);
-  pros::screen::erase_rect(resetX1, resetY1, resetX2, resetY2);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, resetX1 + 6, resetY1 + 6, "RESET");
+  if (TESTING_AUTONOMOUS) {
+    variablesButton.draw();
+    resetButton.draw();
+  }
 
   if (dataEntries.empty() && dataRegister) dataRegister();
 
@@ -45,11 +42,10 @@ void GuiDebug::DisplayDataMenu() {
     return;
   }
 
-  // Display total number of entries
-  pros::screen::set_pen(pros::Color::light_gray);
-  char totalEntriesText[32];
-  snprintf(totalEntriesText, sizeof(totalEntriesText), "Total Entries: %d", (int)dataEntries.size());
-  pros::screen::print(pros::E_TEXT_SMALL, 10, 50, totalEntriesText);
+  if (TESTING_AUTONOMOUS) {
+    pros::screen::set_pen(pros::Color::light_gray);
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 50, "Total Entries: %d", (int)dataEntries.size());
+  }
 
   // Calculate pagination
   int totalPages = ((int)dataEntries.size() + DATA_PER_PAGE - 1) / DATA_PER_PAGE;
@@ -77,7 +73,11 @@ void GuiDebug::DisplayDataMenu() {
     char nameStr[64];
     char valueStr[32];
     snprintf(nameStr, sizeof(nameStr), "%s:", entry.name.c_str());
-    snprintf(valueStr, sizeof(valueStr), "%.3f", value);
+    if (std::isnan(value)) {
+      snprintf(valueStr, sizeof(valueStr), "--");
+    } else {
+      snprintf(valueStr, sizeof(valueStr), "%.3f", value);
+    }
 
     pros::screen::set_pen(pros::Color::white);
     pros::screen::print(pros::E_TEXT_MEDIUM, 20, y, nameStr);
@@ -123,8 +123,13 @@ void GuiDebug::HandleDataMenuTouch() {
   {
     const int backX1 = 10, backY1 = 10, backX2 = 80, backY2 = 38;
     if (x >= backX1 && x <= backX2 && y >= backY1 && y <= backY2) {
-      DisplayDebugMenu();
-      currentScreen = DebugMenu;
+      if (TESTING_AUTONOMOUS) {
+        DisplayDebugMenu();
+        currentScreen = DebugMenu;
+      } else {
+        displayMainMenu();
+        currentScreen = MainMenu;
+      }
       dataPage = 0;
       lastTouchMs = now + 300; // Add extra delay to prevent double-click
       pros::delay(300);
@@ -132,34 +137,22 @@ void GuiDebug::HandleDataMenuTouch() {
     }
   }
 
-  // VARS button
-  {
-    const int varsX1 = BRAIN_SCREEN_WIDTH - 180, varsY1 = 10;
-    const int varsX2 = varsX1 + 70, varsY2 = varsY1 + 28;
-    if (x >= varsX1 && x <= varsX2 && y >= varsY1 && y <= varsY2) {
-      if (variableEntries.empty() && variableRegister) {
-        variableRegister();
-      }
-      previousScreen = DATA;
-      DisplayVariablesMenu();
-      currentScreen = VARS;
-      lastTouchMs = now;
-      return;
+  if (TESTING_AUTONOMOUS && variablesButton.isHit(x, y)) {
+    if (variableEntries.empty() && variableRegister) {
+      variableRegister();
     }
+    previousScreen = DATA;
+    DisplayVariablesMenu();
+    currentScreen = VARS;
+    lastTouchMs = now;
+    return;
   }
 
-  // RESET button - resets set variable to indicated value (if user has registered a handler for this)
-  {
-    const int resetX1 = BRAIN_SCREEN_WIDTH - 90, resetY1 = 10;
-    const int resetX2 = resetX1 + 80, resetY2 = resetY1 + 28;
-    if (x >= resetX1 && x <= resetX2 && y >= resetY1 && y <= resetY2) {
-      // Invoke the user-registered reset handler if available
-      invokeResetHandler();
-
-      DisplayDataMenu();
-      lastTouchMs = now;
-      return;
-    }
+  if (TESTING_AUTONOMOUS && resetButton.isHit(x, y)) {
+    invokeResetHandler();
+    DisplayDataMenu();
+    lastTouchMs = now;
+    return;
   }
   // Pagination - PREV/NEXT
   {

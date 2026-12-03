@@ -17,8 +17,7 @@ extern volatile Alliance ALLIANCE;
 
 namespace aon {
   class Gui;
-  // Owning GUI instance. Created once in gui.cpp; type selected by the
-  // TESTING_AUTONOMOUS flag. Access members via gui->method().
+  // Owning GUI instance. Access members via gui->method().
   extern std::unique_ptr<Gui> gui;
   
   namespace routines {

@@ -1,9 +1,23 @@
 #include "../include/main.hpp"
 
+#include <limits>
+
 #include "aon/coprocessor/coprocessor.hpp"
 
 void initialize() {
   aon::coprocessor::start();
+  aon::gui->setDataRegister([] {
+    namespace pi = aon::coprocessor;
+    aon::gui->registerDataEntry("Pi connected (1=yes)", [] { return pi::isConnected(); });
+    aon::gui->registerDataEntry("Pi ACKs", [] { return pi::linkStatus().acknowledgments; });
+    aon::gui->registerDataEntry("Pi failures", [] { return pi::linkStatus().failures; });
+    aon::gui->registerDataEntry("Last ACK RTT (ms)", [] {
+      const auto roundTripMs = pi::linkStatus().lastRoundTripMs;
+      return roundTripMs ? static_cast<double>(*roundTripMs)
+                         : std::numeric_limits<double>::quiet_NaN();
+    });
+    aon::gui->registerDataEntry("OTOS fresh (1=yes)", [] { return drivetrain.hasFreshOtos(); });
+  });
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);

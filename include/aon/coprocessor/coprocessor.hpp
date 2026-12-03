@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace aon::coprocessor {
 
@@ -10,27 +11,38 @@ struct OtosMeasurement {
   double heading;
 };
 
-enum class PingResult { None, Acknowledged, TimedOut, WriteFailed };
+using RequestId = std::uint32_t;
 
-struct PingStatus {
-  std::uint32_t pendingId = 0;
-  std::uint32_t lastCompletedId = 0;
-  PingResult lastResult = PingResult::None;
-  std::uint32_t acknowledgments = 0;
-  std::uint32_t failures = 0;
-  std::uint32_t lastRoundTripMs = 0;
+enum class Command { Ping };
+enum class CommandOutcome { Unknown, Pending, Acknowledged, TimedOut, WriteFailed };
+
+struct CommandResult {
+  CommandOutcome outcome = CommandOutcome::Unknown;
+  std::optional<std::uint32_t> roundTripMs;
 };
 
-/// Start the USB tasks at program startup. Returns whether PING is available.
+struct LinkStatus {
+  bool connected = false;
+  std::uint32_t acknowledgments = 0;
+  std::uint32_t failures = 0;
+  std::optional<std::uint32_t> lastRoundTripMs;
+};
+
+/// Start the USB tasks at program startup. Returns whether commands are available.
 bool start();
 
-/// Queue one PING without waiting for USB or an acknowledgment.
-/// Returns its ID, or zero if the interface is busy or unavailable.
-std::uint32_t ping();
+/// Queue a command without waiting for USB or an acknowledgment.
+/// Returns a nonzero ID on acceptance, or zero if the command could not be queued.
+RequestId sendCommand(Command command);
+inline RequestId ping() { return sendCommand(Command::Ping); }
 
-PingStatus pingStatus();
+/// Poll by ID without waiting for the peer. The eight most recent completions
+/// remain available; invalid, unissued, and evicted IDs return Unknown.
+CommandResult commandResult(RequestId id);
+
+LinkStatus linkStatus();
 /// True for 1.5 seconds after the most recent matched OK. Call ping() to probe.
-bool isConnected();
+inline bool isConnected() { return linkStatus().connected; }
 
 using OtosHandler = void (*)(void* context, const OtosMeasurement& measurement);
 /// Install the OTOS consumer. It runs in the receiver task and should return
