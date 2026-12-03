@@ -90,6 +90,16 @@ bool autonomousActive() {
          (pros::competition::is_autonomous() && !pros::competition::is_disabled());
 }
 
+// Called with stateMutex held. Observing enable also clears queued resets.
+ResetPermission updateResetPermission(std::uint64_t now) {
+  if (!pros::competition::is_disabled() || autonomousTestActive) {
+    requests.robotEnabled(now);
+    return ResetPermission::RobotEnabled;
+  }
+  // The Pi cannot independently hold the robot disabled across a sensor write.
+  return ResetPermission::InterlockUnavailable;
+}
+
 // Serialize delivery and invalidation with queueing so an RX callback cannot
 // publish an old sample after the mutation has invalidated odometry.
 void invalidateOtos() {
@@ -117,13 +127,18 @@ void receive(void*) {
 
     std::lock_guard<pros::Mutex> lock(stateMutex);
     const auto now = nowMs();
+    updateResetPermission(now);
     if (packet.type == Packet::Type::Acknowledgment) {
       requests.acknowledge(packet, now);
       continue;
     }
 
-    const auto disposition = requests.receivePose(now);
+    const auto disposition = requests.receivePose(packet, now);
     if (disposition == PoseDisposition::Discard) continue;
+    if (disposition == PoseDisposition::Invalidate) {
+      invalidateOtos();
+      continue;
+    }
     latestOtos = packet.otos;
     lastOtosMs = now;
     if (otosHandler) {
@@ -137,7 +152,8 @@ void transmit(void*) {
     pros::c::task_notify_take(true, TIMEOUT_MAX);
     const auto transmission = [] {
       std::lock_guard<pros::Mutex> lock(stateMutex);
-      return requests.beginTransmission(nowMs(), autonomousActive());
+      const auto now = nowMs();
+      return requests.beginTransmission(now, updateResetPermission(now));
     }();
     if (!transmission) continue;
 
@@ -149,34 +165,22 @@ void transmit(void*) {
   }
 }
 
-CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt) {
-  if (command == Command::SetPose && (!pose || !validSetPose(*pose))) {
-    return {0, CommandOutcome::InvalidArguments};
-  }
-  const auto task = transmitTask.load();
-  if (!task) return {0, CommandOutcome::Disconnected};
+CommandSubmission submit(Command command) {
   std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
   if (!lock) return {0, CommandOutcome::Busy};
-  const bool mutation = changesCoordinates(command);
-  if (mutation && autonomousActive()) return {0, CommandOutcome::AutonomousActive};
-  if (mutation && !otosHandler) return {0, CommandOutcome::Busy};
-  const auto id = requests.queue(command, nowMs(), pose);
+  const bool reset = command == Command::ResetTracking;
+  const auto now = nowMs();
+  const auto permission = updateResetPermission(now);
+  if (reset && permission != ResetPermission::Allowed) return {0, resetDenial(permission)};
+  const auto task = transmitTask.load();
+  if (!task) return {0, CommandOutcome::Disconnected};
+  if (reset && !otosHandler) return {0, CommandOutcome::Busy};
+  const auto id = requests.queue(command, now, permission);
   if (id == 0) return {0, CommandOutcome::Busy};
-  if (mutation) invalidateOtos();
+  if (reset) invalidateOtos();
   lock.unlock();
   pros::c::task_notify(task);
   return {id, CommandOutcome::Pending};
-}
-
-void waitForOtosMutation() {
-  while (true) {
-    {
-      std::lock_guard<pros::Mutex> lock(stateMutex);
-      if (requests.prepareForAutonomous(nowMs())) return;
-    }
-    // Let RX and the request deadline advance before starting motion.
-    pros::delay(5);
-  }
 }
 
 }  // namespace
@@ -204,17 +208,19 @@ RequestId sendCommand(Command command) {
 }
 
 CommandSubmission resetTracking() { return submit(Command::ResetTracking); }
-CommandSubmission setPose(const OtosMeasurement& pose) { return submit(Command::SetPose, pose); }
 CommandSubmission getStatus() { return submit(Command::GetStatus); }
 
 CommandResult commandResult(RequestId id) {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  return requests.result(id, nowMs());
+  const auto now = nowMs();
+  updateResetPermission(now);
+  return requests.result(id, now);
 }
 
 LinkStatus linkStatus() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   const auto now = nowMs();
+  updateResetPermission(now);
   auto status = requests.status(now);
   status.txAvailable = transmitTask.load() != nullptr;
   status.otosPose = freshOtosPose(now);
@@ -232,21 +238,16 @@ OtosSyncState otosSyncState() {
 }
 
 bool prepareForAutonomous() {
-  {
-    std::lock_guard<pros::Mutex> lock(stateMutex);
-    if (autonomousTestActive) return false;
-  }
-  waitForOtosMutation();
-  return true;
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  requests.robotEnabled(nowMs());
+  return !autonomousTestActive;
 }
 
 bool beginAutonomousTest() {
-  {
-    std::lock_guard<pros::Mutex> lock(stateMutex);
-    if (autonomousActive()) return false;
-    autonomousTestActive = true;
-  }
-  waitForOtosMutation();
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  if (autonomousActive() || pros::competition::is_connected()) return false;
+  autonomousTestActive = true;
+  requests.robotEnabled(nowMs());
   return true;
 }
 

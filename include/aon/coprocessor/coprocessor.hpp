@@ -13,15 +13,16 @@ struct OtosMeasurement {
 
 using RequestId = std::uint32_t;
 
-enum class Command { Ping, ResetTracking, SetPose, GetStatus };
+enum class Command { Ping, ResetTracking, GetStatus };
 enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
-  Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
+  Rejected, HardwareFailure, Busy, InvalidArguments, RobotEnabled, ResetDisabled,
+  UnknownOutcome,
 };
 
 enum class CommandError {
   InvalidArguments, OtosUnavailable, OtosUnhealthy, Unsupported, Busy,
-  DuplicateRequest, HardwareFailure,
+  DuplicateRequest, HardwareFailure, ResetDisabled,
 };
 enum class OtosHealth {
   Unknown, Healthy, Warning, Fatal, I2cFailure, ReferenceLost, InvalidMeasurement,
@@ -81,12 +82,9 @@ bool start();
 RequestId sendCommand(Command command);
 inline RequestId ping() { return sendCommand(Command::Ping); }
 
-/// Queue an OTOS command, then poll commandResult with the accepted ID.
-/// Keep the robot stationary for mutations, which require an odometry consumer
-/// and are interlocked with autonomous. SET_POSE uses inches forward/right and
-/// clockwise degrees.
+/// Attempt Zero Odometry while disabled. Live reset requires a hardware
+/// interlock that is unavailable on the USB-only link.
 CommandSubmission resetTracking();
-CommandSubmission setPose(const OtosMeasurement& pose);
 CommandSubmission getStatus();
 
 /// Poll by ID without waiting for the peer. The eight most recent completions
@@ -102,9 +100,8 @@ LinkStatus linkStatus();
 std::optional<OtosMeasurement> latestOtosPose();
 OtosSyncState otosSyncState();
 
-/// Cancel unsent OTOS work and wait for an in-flight mutation's reply deadline
-/// before motion starts. Quarantine any unfinished frame change so autonomous
-/// can use its fallback odometry. Returns false if a debug auton is already running.
+/// Keep unresolved OTOS frames quarantined at official autonomous entry.
+/// Returns false while a standalone debug routine owns the drivetrain.
 bool prepareForAutonomous();
 bool beginAutonomousTest();
 void endAutonomousTest();

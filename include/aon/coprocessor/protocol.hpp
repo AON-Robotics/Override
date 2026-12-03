@@ -8,6 +8,16 @@
 
 namespace aon::coprocessor {
 
+struct FrameStamp {
+  std::uint64_t session;
+  std::uint32_t generation;
+
+  bool operator==(const FrameStamp& other) const {
+    return session == other.session && generation == other.generation;
+  }
+  bool operator!=(const FrameStamp& other) const { return !(*this == other); }
+};
+
 struct Packet {
   enum class Type { None, Acknowledgment, Otos };
   Type type = Type::None;
@@ -15,6 +25,7 @@ struct Packet {
   std::optional<CommandError> error;
   std::optional<OtosStatus> otosStatus;
   OtosMeasurement otos{};
+  std::optional<FrameStamp> frame = std::nullopt;
 };
 
 class PacketReader {
@@ -42,10 +53,8 @@ struct CommandFrame {
 
 constexpr std::uint64_t kOtosPoseTimeoutMs = 300;
 
-bool validSetPose(const OtosMeasurement& pose);
-bool changesCoordinates(Command command);
 CommandFrame encodeCommand(Command command, RequestId id,
-                           std::optional<OtosMeasurement> pose = std::nullopt);
+                           std::optional<FrameStamp> frame = std::nullopt);
 
 struct Transmission {
   RequestId id;
@@ -53,24 +62,25 @@ struct Transmission {
 };
 
 enum class WriteResult { Written, Failed, Disconnected };
-enum class PoseDisposition { Discard, Sample, NewFrame };
+enum class PoseDisposition { Discard, Invalidate, Sample, NewFrame };
+enum class ResetPermission { Allowed, RobotEnabled, InterlockUnavailable };
+CommandOutcome resetDenial(ResetPermission permission);
 
 // Owned by the coprocessor service. The caller serializes access.
 class CommandRequests {
  public:
   RequestId queue(Command command, std::uint64_t nowMs,
-                  std::optional<OtosMeasurement> pose = std::nullopt);
+                  ResetPermission resetPermission);
   std::optional<Transmission> beginTransmission(std::uint64_t nowMs,
-                                                bool autonomousActive = false);
+                                                ResetPermission resetPermission);
   void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
   void acknowledge(const Packet& packet, std::uint64_t nowMs);
   void disconnected(std::uint64_t nowMs);
   CommandResult result(RequestId id, std::uint64_t nowMs);
   LinkStatus status(std::uint64_t nowMs);
   OtosSyncState syncState(std::uint64_t nowMs);
-  PoseDisposition receivePose(std::uint64_t nowMs);
-  // Returns false only while a dispatched mutation is awaiting its outcome.
-  bool prepareForAutonomous(std::uint64_t nowMs);
+  PoseDisposition receivePose(const Packet& packet, std::uint64_t nowMs);
+  void robotEnabled(std::uint64_t nowMs);
 
  private:
   struct PendingRequest {
@@ -96,6 +106,9 @@ class CommandRequests {
   std::optional<std::uint64_t> lastAckMs;
   OtosSyncState otosSync = OtosSyncState::Tracking;
   OtosSyncState previousSync = OtosSyncState::Tracking;
+  bool legacyPoseSeen = false;
+  std::optional<FrameStamp> trackingFrame;
+  std::optional<FrameStamp> resetFrame;
   std::uint64_t mutationAckMs = 0;
   LinkStatus link;
 };

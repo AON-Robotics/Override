@@ -223,8 +223,6 @@ void GuiDebug::HandleRegisteredAutonsMenuTouch() {
       selectedAutonInvoker = fn;
       autonCompleted = false;  // Reset completed flag on new selection
       
-      autonomousReader->AddFunction("autonomous", [this]{ return invokeSelectedAuton(); });
-
       DisplayAutonRunner();
       currentScreen = AutonRunner;
       pros::delay(300);
@@ -323,12 +321,11 @@ void GuiDebug::HandleAutonRunnerTouch() {
   }
 
   if (!coprocessor::beginAutonomousTest()) return;
-  autonomousReader->AddFunction("autonomous", [this]{ return invokeSelectedAuton(); });
   autonRunning = true;
   autonCompleted = false;
   DisplayAutonRunner();  // show orange running state
 
-  const int result = autonomousReader->ExecuteFunction("autonomous");
+  const int result = invokeSelectedAuton();
 
   coprocessor::endAutonomousTest();
   autonRunning = false;

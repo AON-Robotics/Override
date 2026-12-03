@@ -12,12 +12,10 @@ namespace {
 constexpr auto kMaxId = std::numeric_limits<RequestId>::max();
 constexpr std::uint64_t kResponseTimeoutMs = 250;
 constexpr std::uint64_t kRecentPingAckMs = 1500;
-constexpr double kMaxInches = 393.700;
-constexpr double kMaxHeading = 180.0;
 
 constexpr const char* kErrors[] = {
     "INVALID_ARGUMENTS", "OTOS_UNAVAILABLE", "OTOS_UNHEALTHY", "UNSUPPORTED",
-    "BUSY", "DUPLICATE_REQUEST", "HARDWARE_FAILURE"};
+    "BUSY", "DUPLICATE_REQUEST", "HARDWARE_FAILURE", "RESET_DISABLED"};
 constexpr const char* kHealth[] = {
     "UNKNOWN", "HEALTHY", "WARNING", "FATAL", "I2C_FAILURE", "REFERENCE_LOST",
     "INVALID_MEASUREMENT"};
@@ -28,24 +26,9 @@ std::string_view commandName(Command command) {
   switch (command) {
     case Command::Ping: return "PING";
     case Command::ResetTracking: return "RESET_TRACKING";
-    case Command::SetPose: return "SET_POSE";
     case Command::GetStatus: return "GET_STATUS";
   }
   return {};
-}
-
-bool parseOtos(const char* cursor, OtosMeasurement& result) {
-  char* end = nullptr;
-  const double xInches = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',' || !std::isfinite(xInches)) return false;
-  cursor = end + 1;
-  const double yInches = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',' || !std::isfinite(yInches)) return false;
-  cursor = end + 1;
-  const double headingDegrees = std::strtod(cursor, &end);
-  if (end == cursor || *end != '\0' || !std::isfinite(headingDegrees)) return false;
-  result = {xInches, yInches, headingDegrees};
-  return true;
 }
 
 template <typename Enum, std::size_t Size>
@@ -61,6 +44,43 @@ std::string_view takeField(std::string_view& fields) {
   const auto field = fields.substr(0, comma);
   fields.remove_prefix(comma == std::string_view::npos ? fields.size() : comma + 1);
   return field;
+}
+
+template <typename Integer>
+bool parseId(std::string_view field, Integer& value) {
+  if (field.empty()) return false;
+  const auto end = field.data() + field.size();
+  const auto parsed = std::from_chars(field.data(), end, value);
+  return parsed.ec == std::errc{} && parsed.ptr == end && value != 0;
+}
+
+std::optional<FrameStamp> parseFrame(std::string_view fields) {
+  FrameStamp frame{};
+  if (!parseId(takeField(fields), frame.session) || !parseId(fields, frame.generation)) {
+    return std::nullopt;
+  }
+  return frame;
+}
+
+bool parseOtos(const char* cursor, Packet& packet) {
+  char* end = nullptr;
+  const double x = std::strtod(cursor, &end);
+  if (end == cursor || *end != ',' || !std::isfinite(x)) return false;
+  cursor = end + 1;
+  const double y = std::strtod(cursor, &end);
+  if (end == cursor || *end != ',' || !std::isfinite(y)) return false;
+  cursor = end + 1;
+  const double heading = std::strtod(cursor, &end);
+  if (end == cursor || !std::isfinite(heading)) return false;
+  std::optional<FrameStamp> frame;
+  if (*end == ',') {
+    frame = parseFrame(end + 1);
+    if (!frame) return false;
+  } else if (*end != '\0') {
+    return false;
+  }
+  packet = {Packet::Type::Otos, 0, {}, {}, {x, y, heading}, frame};
+  return true;
 }
 
 std::optional<bool> parseFlag(std::string_view field) {
@@ -83,27 +103,28 @@ std::optional<OtosStatus> parseStatus(std::string_view fields) {
 }
 
 bool parseAck(std::string_view fields, Packet& packet) {
-  const auto idField = takeField(fields);
-  if (idField.empty()) return false;
   RequestId id = 0;
-  const auto end = idField.data() + idField.size();
-  const auto result = std::from_chars(idField.data(), end, id);
-  if (result.ec != std::errc{} || result.ptr != end || id == 0) return false;
+  if (!parseId(takeField(fields), id)) return false;
 
   constexpr std::string_view kStatusPrefix = "OK,OTOS,";
+  constexpr std::string_view kResetPrefix = "OK,ZERO,";
   constexpr std::string_view kErrorPrefix = "ERR,";
   std::optional<OtosStatus> status;
   std::optional<CommandError> error;
+  std::optional<FrameStamp> frame;
   if (fields.substr(0, kStatusPrefix.size()) == kStatusPrefix) {
     status = parseStatus(fields.substr(kStatusPrefix.size()));
     if (!status) return false;
+  } else if (fields.substr(0, kResetPrefix.size()) == kResetPrefix) {
+    frame = parseFrame(fields.substr(kResetPrefix.size()));
+    if (!frame) return false;
   } else if (fields.substr(0, kErrorPrefix.size()) == kErrorPrefix) {
     error = parseEnum<CommandError>(fields.substr(kErrorPrefix.size()), kErrors);
     if (!error) return false;
   } else if (fields != "OK") {
     return false;
   }
-  packet = {Packet::Type::Acknowledgment, id, error, status, {}};
+  packet = {Packet::Type::Acknowledgment, id, error, status, {}, frame};
   return true;
 }
 
@@ -139,33 +160,23 @@ bool PacketReader::finishLine(Packet& packet) {
 
   line[lineLength] = '\0';
   if (line[0] == 'A') return parseAck({line + 2, lineLength - 2}, packet);
-  OtosMeasurement pose;
-  if (line[0] != 'O' || !parseOtos(line + 2, pose)) return false;
-  packet = {Packet::Type::Otos, 0, {}, {}, pose};
-  return true;
+  return line[0] == 'O' && parseOtos(line + 2, packet);
 }
 
-bool validSetPose(const OtosMeasurement& pose) {
-  return pose.xInches >= -kMaxInches && pose.xInches < kMaxInches &&
-         pose.yInches >= -kMaxInches && pose.yInches < kMaxInches &&
-         pose.headingDegrees >= -kMaxHeading && pose.headingDegrees <= kMaxHeading;
+CommandOutcome resetDenial(ResetPermission permission) {
+  return permission == ResetPermission::RobotEnabled ? CommandOutcome::RobotEnabled :
+                                                       CommandOutcome::ResetDisabled;
 }
 
-bool changesCoordinates(Command command) {
-  return command == Command::ResetTracking || command == Command::SetPose;
-}
-
-CommandFrame encodeCommand(Command command, RequestId id, std::optional<OtosMeasurement> pose) {
+CommandFrame encodeCommand(Command command, RequestId id, std::optional<FrameStamp> stamp) {
   CommandFrame frame;
   constexpr std::size_t kDelimiters = 3;  // 'C' and two commas
   const auto name = commandName(command);
   if (id == 0 || name.empty() || name.size() + kDelimiters >= frame.bytes.size() - 1) {
     return {};
   }
-  if ((command == Command::SetPose) != pose.has_value() || (pose && !validSetPose(*pose))) {
-    return {};
-  }
-
+  if ((command == Command::ResetTracking) != stamp.has_value() ||
+      (stamp && (stamp->session == 0 || stamp->generation == 0))) return {};
   char* cursor = frame.bytes.data();
   *cursor++ = 'C';
   *cursor++ = ',';
@@ -175,19 +186,13 @@ CommandFrame encodeCommand(Command command, RequestId id, std::optional<OtosMeas
   const auto result = std::to_chars(cursor, end, id);
   if (result.ec != std::errc{}) return {};
   cursor = result.ptr;
-  if (pose) {
-    // Six decimal places fit the envelope and exceed the sensor's resolution.
-    // Keep rounding inside the exclusive positive X/Y bound.
-    const double heading = pose->headingDegrees <= -179.9999995 ? kMaxHeading :
-                                                                 pose->headingDegrees;
-    const double values[] = {std::min(pose->xInches, kMaxInches - 0.000001),
-                             std::min(pose->yInches, kMaxInches - 0.000001), heading};
-    for (double value : values) {
+  if (stamp) {
+    for (const std::uint64_t field : {stamp->session, std::uint64_t{stamp->generation}}) {
       if (cursor == end) return {};
       *cursor++ = ',';
-      const auto field = std::to_chars(cursor, end, value, std::chars_format::fixed, 6);
-      if (field.ec != std::errc{}) return {};
-      cursor = field.ptr;
+      const auto formatted = std::to_chars(cursor, end, field);
+      if (formatted.ec != std::errc{}) return {};
+      cursor = formatted.ptr;
     }
   }
   *cursor++ = '\n';
@@ -196,34 +201,35 @@ CommandFrame encodeCommand(Command command, RequestId id, std::optional<OtosMeas
 }
 
 RequestId CommandRequests::queue(Command command, std::uint64_t nowMs,
-                                 std::optional<OtosMeasurement> pose) {
+                                 ResetPermission resetPermission) {
   expire(nowMs);
   // A timed-out write may still be blocked in PROS. Keep new requests out of
   // the queue until that write returns.
   if (pending || writingId != 0 || lastId == kMaxId) return 0;
-  const bool mutation = changesCoordinates(command);
-  if (mutation && otosSync == OtosSyncState::AwaitingPose) return 0;
+  const bool reset = command == Command::ResetTracking;
+  if (reset && (resetPermission != ResetPermission::Allowed || !trackingFrame ||
+                otosSync == OtosSyncState::AwaitingPose)) return 0;
 
   const RequestId id = lastId + 1;
-  const CommandFrame frame = encodeCommand(command, id, pose);
+  const CommandFrame frame = encodeCommand(command, id, reset ? trackingFrame : std::nullopt);
   if (frame.length == 0) return 0;
 
   lastId = id;
   pending = PendingRequest{{id, frame}, command, nowMs, std::nullopt};
-  if (mutation) {
+  if (reset) {
     previousSync = otosSync;
     otosSync = OtosSyncState::AwaitingAcknowledgment;
+    resetFrame.reset();
   }
   return id;
 }
 
 std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs,
-                                                               bool autonomousActive) {
+                                                               ResetPermission resetPermission) {
   expire(nowMs);
   if (!pending || pending->sentMs) return std::nullopt;
-  const bool mutation = changesCoordinates(pending->command);
-  if (autonomousActive && mutation) {
-    complete({CommandOutcome::AutonomousActive});
+  if (pending->command == Command::ResetTracking && resetPermission != ResetPermission::Allowed) {
+    complete({resetDenial(resetPermission)});
     return std::nullopt;
   }
 
@@ -240,7 +246,8 @@ void CommandRequests::finishWrite(RequestId id, WriteResult written, std::uint64
   if (written == WriteResult::Disconnected) {
     disconnected(nowMs);
   } else if (written == WriteResult::Failed && pending && pending->transmission.id == id) {
-    complete({CommandOutcome::WriteFailed});
+    complete({pending->command == Command::ResetTracking ? CommandOutcome::UnknownOutcome :
+                                                         CommandOutcome::WriteFailed});
   }
 }
 
@@ -251,10 +258,22 @@ void CommandRequests::acknowledge(const Packet& packet, std::uint64_t nowMs) {
   const Command command = pending->command;
   if ((command == Command::Ping && packet.error) ||
       (!packet.error && (command == Command::GetStatus) != packet.otosStatus.has_value())) return;
+  if (!packet.error) {
+    if (command == Command::ResetTracking) {
+      if (!packet.frame || !trackingFrame || packet.frame->session != trackingFrame->session ||
+          packet.frame->generation <= trackingFrame->generation ||
+          packet.frame->generation - trackingFrame->generation != 1) return;
+      if (otosSync == OtosSyncState::AwaitingAcknowledgment) {
+        resetFrame = packet.frame;
+        mutationAckMs = nowMs;
+      }
+    } else if (packet.frame) {
+      return;
+    }
+  }
 
   const auto roundTripMs = static_cast<std::uint32_t>(nowMs - *pending->sentMs);
   if (command == Command::Ping) lastAckMs = nowMs;
-  if (changesCoordinates(command) && !packet.error) mutationAckMs = nowMs;
   auto outcome = CommandOutcome::Acknowledged;
   if (packet.error) {
     outcome = *packet.error == CommandError::HardwareFailure ? CommandOutcome::HardwareFailure :
@@ -266,7 +285,10 @@ void CommandRequests::acknowledge(const Packet& packet, std::uint64_t nowMs) {
 void CommandRequests::disconnected(std::uint64_t nowMs) {
   expire(nowMs);
   lastAckMs.reset();
-  if (pending) complete({CommandOutcome::Disconnected});
+  if (pending) {
+    const bool resetSent = pending->command == Command::ResetTracking && pending->sentMs;
+    complete({resetSent ? CommandOutcome::UnknownOutcome : CommandOutcome::Disconnected});
+  }
   if (otosSync == OtosSyncState::AwaitingPose) otosSync = OtosSyncState::Uncertain;
 }
 
@@ -292,7 +314,8 @@ LinkStatus CommandRequests::status(std::uint64_t nowMs) {
 
 void CommandRequests::expire(std::uint64_t nowMs) {
   if (pending && nowMs - pending->queuedMs >= kResponseTimeoutMs) {
-    complete({CommandOutcome::TimedOut});
+    const bool resetSent = pending->command == Command::ResetTracking && pending->sentMs;
+    complete({resetSent ? CommandOutcome::UnknownOutcome : CommandOutcome::TimedOut});
   }
   if (otosSync == OtosSyncState::AwaitingPose && nowMs - mutationAckMs > kOtosPoseTimeoutMs) {
     otosSync = OtosSyncState::Uncertain;
@@ -304,32 +327,51 @@ OtosSyncState CommandRequests::syncState(std::uint64_t nowMs) {
   return otosSync;
 }
 
-PoseDisposition CommandRequests::receivePose(std::uint64_t nowMs) {
+PoseDisposition CommandRequests::receivePose(const Packet& packet, std::uint64_t nowMs) {
   switch (syncState(nowMs)) {
-    case OtosSyncState::Tracking: return PoseDisposition::Sample;
+    case OtosSyncState::Tracking:
+      if (trackingFrame && !packet.frame) return PoseDisposition::Discard;
+      if ((trackingFrame && trackingFrame != packet.frame) || (legacyPoseSeen && packet.frame)) {
+        otosSync = OtosSyncState::Uncertain;
+        return PoseDisposition::Invalidate;
+      }
+      trackingFrame = packet.frame;
+      legacyPoseSeen = !packet.frame;
+      return PoseDisposition::Sample;
     case OtosSyncState::AwaitingAcknowledgment:
     case OtosSyncState::Uncertain: return PoseDisposition::Discard;
     case OtosSyncState::AwaitingPose:
+      if (!packet.frame) return PoseDisposition::Discard;
+      if (packet.frame->session != resetFrame->session ||
+          packet.frame->generation > resetFrame->generation) {
+        otosSync = OtosSyncState::Uncertain;
+        return PoseDisposition::Invalidate;
+      }
+      if (packet.frame != resetFrame) return PoseDisposition::Discard;
+      if (std::hypot(packet.otos.xInches, packet.otos.yInches) > 0.25 ||
+          std::abs(packet.otos.headingDegrees) > 2.0) {
+        otosSync = OtosSyncState::Uncertain;
+        return PoseDisposition::Invalidate;
+      }
+      trackingFrame = resetFrame;
       otosSync = OtosSyncState::Tracking;
       return PoseDisposition::NewFrame;
   }
   return PoseDisposition::Discard;
 }
 
-bool CommandRequests::prepareForAutonomous(std::uint64_t nowMs) {
+void CommandRequests::robotEnabled(std::uint64_t nowMs) {
   expire(nowMs);
-  if (pending && changesCoordinates(pending->command)) {
-    if (pending->sentMs) return false;
-    complete({CommandOutcome::AutonomousActive});
+  if (pending && pending->command == Command::ResetTracking && !pending->sentMs) {
+    complete({CommandOutcome::RobotEnabled});
   }
   // An acknowledged change is finished on the Pi. Keep its new frame out of
   // odometry if the first sample hasn't arrived before motion starts.
-  if (otosSync == OtosSyncState::AwaitingPose) otosSync = OtosSyncState::Uncertain;
-  return true;
+  if (otosSync != OtosSyncState::Tracking) otosSync = OtosSyncState::Uncertain;
 }
 
 void CommandRequests::complete(CommandResult result) {
-  if (changesCoordinates(pending->command)) {
+  if (pending->command == Command::ResetTracking && otosSync == OtosSyncState::AwaitingAcknowledgment) {
     if (result.outcome == CommandOutcome::Acknowledged) {
       otosSync = OtosSyncState::AwaitingPose;
     } else if (!pending->sentMs || (result.outcome == CommandOutcome::Rejected &&
