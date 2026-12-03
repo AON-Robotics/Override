@@ -65,7 +65,7 @@ inline const ui::Button AutonsBtn = {0, BRAIN_SCREEN_HEIGHT - 50, mainButtonWidt
                                     BRAIN_SCREEN_HEIGHT - 1, "AUTONS", pros::Color::green};
 inline const ui::Button PiLinkBtn = {BRAIN_SCREEN_WIDTH - mainButtonWidth, BRAIN_SCREEN_HEIGHT - 50,
                                    BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1,
-                                   "PI LINK", pros::Color::gray};
+                                   "PI LINK", pros::Color::blue};
 inline const ui::Button DebugBtn = {BRAIN_SCREEN_WIDTH / 3, BRAIN_SCREEN_HEIGHT - 50,
                                   BRAIN_SCREEN_WIDTH * 2 / 3 - 1, BRAIN_SCREEN_HEIGHT - 1,
                                   "DEBUG", pros::Color::gray};
