@@ -8,7 +8,7 @@
 
 #include "pros/apix.h"
 #include "pros/rtos.hpp"
-#include "protocol.hpp"
+#include "aon/coprocessor/protocol.hpp"
 
 ENABLE_BANNER(false)
 

@@ -1,10 +1,7 @@
 #include "../include/main.hpp"
 
-#include "aon/coprocessor/coprocessor.hpp"
-
 void initialize() {
-  const bool piTxReady = aon::coprocessor::start();
-  aon::gui->configurePiLink(piTxReady, [] { return drivetrain.hasFreshOtos(); });
+  aon::InitializeRobotServices();
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);

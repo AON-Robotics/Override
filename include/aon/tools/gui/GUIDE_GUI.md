@@ -41,7 +41,10 @@ Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 ```
 
 `aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
-testing mode. Both provide a read-only [PI LINK screen](../../../../docs/brain-to-pi.md).
+testing mode. Both provide a read-only **PI LINK** screen with separate
+indicators for TX availability, a recent PING ACK, and OTOS freshness.
+The robot starts the coprocessor at boot, before the GUI task. If TX setup
+fails, opening or reopening **PI LINK** retries it.
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|

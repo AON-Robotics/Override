@@ -1,4 +1,4 @@
-#include "protocol.hpp"
+#include "aon/coprocessor/protocol.hpp"
 
 #include <algorithm>
 #include <charconv>
