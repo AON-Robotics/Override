@@ -36,28 +36,20 @@ The GUI system provides six main features:
 Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 
 ```cpp
-#define TESTING_AUTONOMOUS true   // Uses GuiDebug — full debug features
-#define TESTING_AUTONOMOUS false  // Uses Gui — competition mode (default)
+#define TESTING_AUTONOMOUS true   // Full debug menu
+#define TESTING_AUTONOMOUS false  // Competition mode (default)
 ```
 
-The implementation in [src/aon/tools/gui/gui.cpp](../../../src/aon/tools/gui/gui.cpp) selects the type at compile time:
+`aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
+testing mode. Both provide a read-only **PI LINK** screen with separate
+indicators for TX availability, a recent PING ACK, and OTOS freshness.
+The robot starts the coprocessor at boot, before the GUI task. If TX setup
+fails, opening or reopening **PI LINK** retries it.
 
-```cpp
-#if TESTING_AUTONOMOUS
-std::unique_ptr<Gui> gui = std::make_unique<GuiDebug>();
-#else
-std::unique_ptr<Gui> gui = std::make_unique<Gui>();
-#endif
-```
-
-`aon::gui` is a `std::unique_ptr<Gui>` — all method calls use `->`.
-
-| `TESTING_AUTONOMOUS` | GUI Type | Main Menu |
-|---|---|---|
-| `true` | `GuiDebug` | Split bar: **AUTONS** + **DEBUG** |
-| `false` | `Gui` | Full-width **AUTONS** only |
-
-**Note:** The base `Gui` class provides no-op virtual methods for all debug APIs (`variableChanger`, `registerTestFunction`, `registerDataEntry`, etc.) so registration calls compile in both modes. Runtime behavior is only active under `GuiDebug`.
+| `TESTING_AUTONOMOUS` | Main Menu |
+|---|---|
+| `true` | **AUTONS**, **DEBUG**, and **PI LINK** |
+| `false` | **AUTONS** and **PI LINK** |
 
 **If failing to switch between them delete bin file and d file**
 
@@ -660,8 +652,7 @@ No. The Auton Runner calls the selected function **synchronously** in the GUI lo
 ### Data screen shows "No Data Registered"?
 
 1. Call `setDataRegister(...)` before the GUI task starts.
-2. Confirm `TESTING_AUTONOMOUS` is `true` — the Data screen is only active on `GuiDebug`.
-3. Rebuild with `pros build`.
+2. Rebuild with `pros build`, then open **DEBUG → DATA**.
 
 ### Graph not updating?
 
@@ -687,32 +678,9 @@ This is only supported when navigating via the **VARS** button on the Auton Runn
 - [gui-debug.hpp](gui-debug.hpp) — `GuiDebug` class with full debug API
 
 
-```cpp
-// In constants.hpp
-#define TESTING_AUTONOMOUS true   // Uses GuiDebug - full debug features
-#define TESTING_AUTONOMOUS false  // Uses Gui - competition mode (default)
-```
-
-The implementation in `src/aon/tools/gui/gui.cpp` automatically selects the correct GUI:
-
-```cpp
-// Automatic selection based on TESTING_AUTONOMOUS flag:
-#if TESTING_AUTONOMOUS
-std::unique_ptr<Gui> gui = std::make_unique<GuiDebug>();
-#else
-std::unique_ptr<Gui> gui = std::make_unique<Gui>();
-#endif
-```
-
-`aon::gui` is a `std::unique_ptr<Gui>` — use `aon::gui->method()` everywhere.
-
-After changing `TESTING_AUTONOMOUS`, rebuild your project to pick up the selected GUI behavior.
-
-**Note about debug-only addons:** The base `Gui` class provides no-op virtual methods for most debug APIs so user code that calls `variableChanger`, `registerTestFunction`, `registerDataEntry`, etc., will compile and link even when `Gui` (non-debug) is in use. The full runtime behavior (variables list, registered autons, data screens, live graph) is implemented only in `GuiDebug`.
-
-Options:
-- Enable the debug GUI by setting `TESTING_AUTONOMOUS` to `true` in `include/aon/constants.hpp` to get full debug features at runtime.
-- Or keep `TESTING_AUTONOMOUS = false` (competition mode) and treat debug registrations as no-ops (they won't populate debug screens at runtime).
+Set `TESTING_AUTONOMOUS` to `true` in `include/aon/constants.hpp` and rebuild
+to access registered tests, variables, the live graph, and the field map.
+The default build provides **PI LINK** alongside autonomous selection.
 
 ### [Registering Test Functions](#registering-test-functions)
 ```cpp
@@ -837,7 +805,7 @@ Navigate to **AUTONS** menu on the brain to see your updated options.
 
 ### Basic Setup (in `initialize()`)
 
-**Important:** Call all `set*Register` functions **before** starting the GUI task so entries are eagerly seeded during initialization.
+**Important:** Call the `set*Register` functions before starting the GUI task so each screen can load its entries.
 
 ```cpp
 void initialize() {
@@ -1199,7 +1167,7 @@ aon::gui->setDataRegister([]{
 ```
 
 Tips:
-- Call `setDataRegister(...)` from `initialize()` (before starting the GUI task) if you want the entries to be eagerly seeded at startup.
+- Call `setDataRegister(...)` from `initialize()` before starting the GUI task.
 - Ensure each registered entry has a unique name; duplicate names are ignored.
 
 ### Notes
@@ -1214,21 +1182,21 @@ Debug mode is controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../consta
 
 ```cpp
 // In constants.hpp
-#define TESTING_AUTONOMOUS true   // Uses GuiDebug - full debug features
-#define TESTING_AUTONOMOUS false  // Uses Gui - competition mode (default)
+#define TESTING_AUTONOMOUS true   // Full debug menu
+#define TESTING_AUTONOMOUS false  // Competition mode (default)
 ```
 
 ### What Changes
 
-| `TESTING_AUTONOMOUS` | GUI Type | Main Menu |
-|---------------------|----------|------------|
-| `true` | `GuiDebug` | Split button bar (AUTONS + DEBUG) |
-| `false` | `Gui` | Full-width AUTONS button only |
+| `TESTING_AUTONOMOUS` | Main Menu |
+|---------------------|------------|
+| `true` | **AUTONS**, **DEBUG**, and **PI LINK** |
+| `false` | **AUTONS** and **PI LINK** |
 
 ### Use Cases
 
 - **TESTING_AUTONOMOUS = true**: Development/testing with full debug menu access
-- **TESTING_AUTONOMOUS = false**: Competition mode with only autonomous selection
+- **TESTING_AUTONOMOUS = false**: Competition mode with autonomous selection and coprocessor status
 
 ---
 
@@ -1375,10 +1343,9 @@ void opcontrol() {
 
 ### Data screen shows "No Data Registered"?
 
-1. **Call `setDataRegister` in `initialize()`**: Ensure `aon::gui->setDataRegister(...)` is called inside `initialize()` **before** starting the GUI task so entries are eagerly seeded during initialization
+1. **Call `setDataRegister` in `initialize()`** before starting the GUI task so the screen can load its entries.
 2. **Use `registerDataEntry` inside the callback**: Entries must be registered inside the lambda passed to `setDataRegister`, not outside it
-3. **Check debug mode**: Data screen only works with `GuiDebug` (`TESTING_AUTONOMOUS` must be `true` in [constants.hpp](../../constants.hpp))
-4. **Rebuild**: After changing code, rebuild with `pros build`
+3. **Rebuild** with `pros build` and open **DEBUG → DATA**.
 
 ### Graph not updating?
 

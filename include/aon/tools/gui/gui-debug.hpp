@@ -103,13 +103,10 @@ public:
 
   // Constructor
   GuiDebug() = default; // Default to use TESTING_AUTONOMOUS for conditional display
-  virtual ~GuiDebug() = default;
+  ~GuiDebug() override = default;
 
   // Override initialize to include debug setup
   virtual void initialize() override;
-
-  // Override displayMainMenu to support conditional button sizing
-  virtual void displayMainMenu() override;
 
   // Debug menu display methods (delegated to subsystems)
   void DisplayDebugMenu();

@@ -1,11 +1,11 @@
 #include "../include/aon/odometry/odometry.hpp"
 
-#include <cstdio>
 #include <cstdlib>
+
+#include "aon/coprocessor/coprocessor.hpp"
 
 namespace aon {
 namespace {
-constexpr std::size_t kMaxLine = 96;
 constexpr std::uint32_t kPoseTimeoutMs = 300;
 constexpr double kSparkPositionWeight = 0.5;
 constexpr double kMaximumSparkDisagreementInches = 6.0;
@@ -32,22 +32,6 @@ bool motorDegrees(pros::MotorGroup* group, double& degrees) {
   return true;
 }
 
-bool parsePose(const char* line, Pose& result) {
-  if (line[0] != 'O' || line[1] != ',') return false;
-  char* end = nullptr;
-  const char* cursor = line + 2;
-  const double x = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',') return false;
-  cursor = end + 1;
-  const double y = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',') return false;
-  cursor = end + 1;
-  const double heading = std::strtod(cursor, &end);
-  if (end == cursor || *end != '\0' || !std::isfinite(x) ||
-      !std::isfinite(y) || !std::isfinite(heading)) return false;
-  result = Pose(x, y, heading);
-  return true;
-}
 }  // namespace
 
 Odometry::Odometry(short left, short right, short back, short gpsPort, short gyro)
@@ -196,34 +180,15 @@ void Odometry::initialize() {
   // Keep the robot still during the V5 IMU's approximately two-second calibration.
   gyroscope.reset(true);
 #endif
-  pros::Task sensorTask([this] {
-    while (true) {
-      update();
-      pros::delay(20);
-    }
-  });
-  char line[kMaxLine] = {};
-  std::size_t length = 0;
-  bool overflow = false;
+  coprocessor::setOtosHandler(
+      [](void* context, const coprocessor::OtosMeasurement& measurement) {
+        static_cast<Odometry*>(context)->acceptPose(
+            Pose(measurement.xInches, measurement.yInches, measurement.headingDegrees));
+      },
+      this);
   while (true) {
-    const int c = std::fgetc(stdin);
-    if (c == EOF) {
-      std::clearerr(stdin);
-      pros::delay(10);
-      continue;
-    }
-    if (c == '\n') {
-      if (!overflow) {
-        line[length] = '\0';
-        Pose raw;
-        if (parsePose(line, raw)) acceptPose(raw);
-      }
-      length = 0;
-      overflow = false;
-    } else if (c != '\r' && !overflow) {
-      if (length < kMaxLine - 1) line[length++] = static_cast<char>(c);
-      else overflow = true;
-    }
+    update();
+    pros::delay(20);
   }
 }
 

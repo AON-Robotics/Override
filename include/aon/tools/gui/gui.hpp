@@ -2,7 +2,7 @@
 #ifndef AON_TOOLS_GUI_HPP_
 #define AON_TOOLS_GUI_HPP_
 
-#include <iostream>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,8 +17,7 @@ extern volatile Alliance ALLIANCE;
 
 namespace aon {
   class Gui;
-  // Owning GUI instance. Created once in gui.cpp; type selected by the
-  // TESTING_AUTONOMOUS flag. Access members via gui->method().
+  // Owning GUI instance. Access members via gui->method().
   extern std::unique_ptr<Gui> gui;
   
   namespace routines {
@@ -53,6 +52,7 @@ enum GuiScreen {
   DATA,
   LiveGraph,
   FieldMapper,
+  PiLink,
 };
 
 // Auton selection system
@@ -69,6 +69,8 @@ static constexpr int autonOptionsCount = 3;
 // Base Gui class - handles core GUI functionality without debug features
 class Gui {
 public:
+  virtual ~Gui() = default;
+
   // Core auton selection: store the selected auton as an instance
   AutonOption selectedAuton = {"None", nullptr};
   std::string selectedAutonName = "None";
@@ -110,6 +112,7 @@ public:
 
   // Main initialization method (does not start the GUI loop task)
   virtual void initialize();
+  void configurePiLink(bool txReady, std::function<bool()> otosFresh);
 
   // Screen display methods
   virtual void displayMainMenu();
@@ -162,9 +165,19 @@ protected:
   // Helper methods
   void applyPreselectedAuton();
   int displayInitializationMessage();
+  void handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus);
+  void updatePiLink();
   
   // Virtual method for GUI loop - can be extended by derived classes
   virtual void mainLoop();
+
+private:
+  void openPiLink();
+
+  std::function<bool()> otosFresh;
+  bool piTxStartupFailed = false;
+  std::uint32_t lastPiPingMs = 0;
+  std::uint32_t lastPiLinkRefreshMs = 0;
 };
 
 }

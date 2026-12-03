@@ -1,9 +1,18 @@
 #include "../../../../../include/aon/tools/gui/gui.hpp"
-#include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 #include "../../../../../include/aon/constants.hpp"
 #include "../../../../../include/aon/tools/gui/ui/gui-layout.hpp"
 
+#include <cinttypes>
+
+#include "aon/coprocessor/coprocessor.hpp"
+
 namespace aon {
+namespace {
+
+constexpr std::uint32_t kPiPingIntervalMs = 1000;
+constexpr std::uint32_t kPiLinkRefreshMs = 100;
+
+}  // namespace
 
 void Gui::displayMainMenu() {
   // Ensure the screen is cleared at the start of each display function
@@ -21,8 +30,55 @@ void Gui::displayMainMenu() {
     pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, selectedAutonName.c_str());
   }
 
-  // Draw the "AUTONS" button using UI helper
   AutonsBtn.draw(pros::E_TEXT_LARGE);
+  PiLinkBtn.draw(pros::E_TEXT_LARGE);
+  if (TESTING_AUTONOMOUS) DebugBtn.draw(pros::E_TEXT_LARGE);
+}
+
+void Gui::openPiLink() {
+  if (!coprocessor::linkStatus().txAvailable) coprocessor::start();
+
+  currentScreen = PiLink;
+  pros::screen::set_eraser(pros::Color::black);
+  pros::screen::erase();
+  backBtnGray.draw();
+  pros::screen::set_pen(pros::Color::white);
+  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "PI LINK");
+
+  const auto nowMs = pros::millis();
+  lastPiPingMs = nowMs - kPiPingIntervalMs;
+  lastPiLinkRefreshMs = nowMs - kPiLinkRefreshMs;
+  updatePiLink();
+}
+
+void Gui::updatePiLink() {
+  const auto nowMs = pros::millis();
+  if (nowMs - lastPiLinkRefreshMs < kPiLinkRefreshMs) return;
+  lastPiLinkRefreshMs = nowMs;
+
+  const auto status = coprocessor::linkStatus();
+  if (status.txAvailable && nowMs - lastPiPingMs >= kPiPingIntervalMs) {
+    coprocessor::ping();
+    lastPiPingMs = nowMs;
+  }
+
+  pros::screen::set_eraser(pros::Color::black);
+  pros::screen::erase_rect(0, 48, BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1);
+  pros::screen::set_pen(pros::Color::white);
+  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 60, "TX  %s",
+                      status.txAvailable ? "Ready" : "Unavailable");
+  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 87, "Recent PING ACK  %s",
+                      status.recentPingAck ? "Yes" : "No");
+  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 114, "OTOS  %s",
+                      otosFresh && otosFresh() ? "Fresh" : "Stale");
+  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 141, "ACKs  %" PRIu32 "   Failures  %" PRIu32,
+                      status.acknowledgments, status.failures);
+  if (status.lastRoundTripMs) {
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 168, "Last ACK RTT  %" PRIu32 " ms",
+                        *status.lastRoundTripMs);
+  } else {
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 168, "Last ACK RTT  --");
+  }
 }
 
 void Gui::displayAutonMenu() {
