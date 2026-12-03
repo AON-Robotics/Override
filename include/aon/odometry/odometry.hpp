@@ -65,6 +65,7 @@ namespace aon {
         bool imuFusing = false;
         std::uint32_t lastPacketMs = 0;
         std::uint32_t lastEstimateMs = 0;
+        std::uint32_t lastHeadingMs = 0; 
         bool hasPacket = false;
         bool originPending = true;
         bool sparkConsumed = false;
@@ -119,6 +120,13 @@ namespace aon {
         void resetMotorBaselines();
         bool isImuFusing();
         double getOtosDegrees();
+
+        struct HeadingSample {
+            double degrees = 0.0;
+            bool valid = false;           ///< finite and IMU-backed at the last update()
+            std::uint32_t stampMs = 0;    ///< pros::millis() of the update() that produced `degrees`
+        };
+        HeadingSample getHeadingSample();
 
 
         //Debugging/Testing

@@ -108,28 +108,31 @@ aon::XDrive drivetrain = aon::XDrive(
 aon::operator_control::Driver driver = aon::operator_control::DRIVER2;
 
 aon::Pose startingPose = aon::Pose(INITIAL_ODOMETRY_X, INITIAL_ODOMETRY_Y, INITIAL_ODOMETRY_THETA);
-aon::Odometry odometry = aon::Odometry(-7, 15, 14, 0, 17);
+aon::Odometry odometry = aon::Odometry(0, 0, 0, 0, 16);
 
-aon::Drivetrain::SpeedFactors speedFactors = aon::Drivetrain::SpeedFactors(0.6, 0.0, 0.6, 1.0, 0.0, 0.667);
+aon::Drivetrain::SpeedFactors speedFactors = aon::Drivetrain::SpeedFactors(0.6, 0.6, 0.6, 1.0, 1.0, 0.667);
 
+aon::MotionProfile xProfile = aon::MotionProfile(MAX_RPM, MAX_ACCEL, MAX_DECEL, MAX_ACCEL);
 aon::MotionProfile yProfile = aon::MotionProfile(MAX_RPM, MAX_ACCEL, MAX_DECEL, MAX_ACCEL);
 aon::MotionProfile thetaProfile = aon::MotionProfile(MAX_RPM, MAX_ACCEL * 3, MAX_DECEL * 0.8, MAX_ACCEL * 3);
 
+// Each corner accepts multiple motor ports. A negative port reverses that motor.
+// Match these corner assignments and reversal signs to the robot's wiring.
 aon::XDrive drivetrain = aon::XDrive(
-  {5},
-  {10},
-  {19},
-  {20},
-  startingPose,
-                                      std::make_unique<aon::Odometry>(odometry),
-                                      speedFactors,
-                                      std::make_unique<aon::MotionProfile>(yProfile),
-                                      std::make_unique<aon::MotionProfile>(thetaProfile)
+                          {-8, 4},  // Front left: two motors
+                          {-9, 6},   // Front right: two motors
+                          {-11, 12},  // Back left: two motors
+                          {-10, 7},    // Back right: two motors
+                          startingPose,
+                          std::make_unique<aon::Odometry>(odometry),
+                          speedFactors,
+                          std::make_unique<aon::MotionProfile>(xProfile),
+                          std::make_unique<aon::MotionProfile>(yProfile),
+                          std::make_unique<aon::MotionProfile>(thetaProfile));
 
-);
 
-
-aon::Intake intake = aon::Intake({0}, {0}, {0}, {0}, 'z', 'z', 'z', 0, 0);
+// Intake rollers, cascade lift, claw, and claw arm; negative ports reverse motors.
+aon::Intake intake = aon::Intake({17, -5}, {1, -3}, {20}, {19});
 
 aon::Piston arrow('z', aon::Piston::RETRACTED);
 aon::Piston brooks('z', aon::Piston::RETRACTED);
