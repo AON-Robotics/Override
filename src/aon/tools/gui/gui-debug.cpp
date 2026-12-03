@@ -1,19 +1,8 @@
 #include "../../../../include/aon/tools/gui/gui-debug.hpp"
 
-#include "aon/coprocessor/coprocessor.hpp"
 #include "aon/tools/gui/ui/gui-layout.hpp"
 
 namespace aon {
-namespace {
-
-const ui::Button autonsButton{0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2 - 1,
-                            BRAIN_SCREEN_HEIGHT - 1, "AUTONS", pros::Color::green};
-const ui::Button dataButton{BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50,
-                           BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1,
-                           TESTING_AUTONOMOUS ? "DEBUG" : "PI LINK", pros::Color::gray};
-constexpr std::uint32_t kPingIntervalMs = 1000;
-
-}  // namespace
 
 // ============================================================================
 // Debug Registration Methods
@@ -193,18 +182,12 @@ void GuiDebug::DisplayDebugMenu() {
 // ============================================================================
 
 void GuiDebug::handleMainMenuTouch(const pros::screen_touch_status_s_t& touchStatus) {
-  if (autonsButton.isHit(touchStatus.x, touchStatus.y)) {
-    displayAutonMenu();
-    currentScreen = AutonMenu;
-  } else if (dataButton.isHit(touchStatus.x, touchStatus.y)) {
-    if (TESTING_AUTONOMOUS) {
-      DisplayDebugMenu();
-      currentScreen = DebugMenu;
-    } else {
-      DisplayDataMenu();
-      currentScreen = DATA;
-    }
+  if (DebugBtn.isHit(touchStatus.x, touchStatus.y)) {
+    DisplayDebugMenu();
+    currentScreen = DebugMenu;
     pros::delay(300);
+  } else {
+    Gui::handleMainMenuTouch(touchStatus);
   }
 }
 
@@ -260,7 +243,6 @@ void GuiDebug::HandleDebugMenuTouch() {
 void GuiDebug::mainLoop() {
   bool lastAutonState = false;
   auto lastScreen = currentScreen;
-  std::uint32_t lastPingMs = pros::millis() - kPingIntervalMs;
   
   while (true) {
     pros::screen_touch_status_s_t TouchStatus = pros::screen::touch_status();
@@ -302,20 +284,16 @@ void GuiDebug::mainLoop() {
         case FieldMapper:
           HandleFieldMapperTouch();
           break;
+        case PiLink:
+          handlePiLinkTouch(TouchStatus);
+          break;
         default:
           break;
       }
     }
 
-    if (currentScreen == DATA) {
-      const auto nowMs = pros::millis();
-      if (nowMs - lastPingMs >= kPingIntervalMs) {
-        coprocessor::ping();
-        lastPingMs = nowMs;
-      }
-    }
-
-    pros::delay(TESTING_AUTONOMOUS || currentScreen == DATA ? 30 : 100);
+    if (currentScreen == PiLink) updatePiLink();
+    pros::delay(30);
 
     // Redraw only when necessary
     bool screenChanged = (currentScreen != lastScreen);
@@ -356,30 +334,6 @@ void GuiDebug::mainLoop() {
       refreshCounter = 0;
     }
   }
-}
-
-// ============================================================================
-// Main Menu Override - Conditional Button Sizing
-// ============================================================================
-
-void GuiDebug::displayMainMenu() {
-  // Ensure the screen is cleared at the start of each display function
-  pros::screen::set_eraser(pros::Color::black);
-  pros::screen::erase();
-
-  aon::DrawAONLogo((BRAIN_SCREEN_WIDTH - 225) / 2, (BRAIN_SCREEN_HEIGHT - 225) / 4);
-
-  // Display the current selected autonomous routine at the top center
-  pros::screen::set_pen(pros::Color::white); // Default color for "NO AUTON"
-  if (selectedAutonName == "None") {
-    pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "NO AUTON");
-  } else {
-    pros::screen::set_pen(pros::Color::green);
-    pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, selectedAutonName.c_str());
-  }
-
-  autonsButton.draw(pros::E_TEXT_LARGE);
-  dataButton.draw(pros::E_TEXT_LARGE);
 }
 
 // ============================================================================

@@ -6,9 +6,9 @@
 namespace aon::coprocessor {
 
 struct OtosMeasurement {
-  double x;
-  double y;
-  double heading;
+  double xInches;
+  double yInches;
+  double headingDegrees;
 };
 
 using RequestId = std::uint32_t;
@@ -22,13 +22,16 @@ struct CommandResult {
 };
 
 struct LinkStatus {
-  bool connected = false;
+  // TX setup and recent peer activity are independent.
+  bool txAvailable = false;
+  bool recentPingAck = false;
   std::uint32_t acknowledgments = 0;
   std::uint32_t failures = 0;
   std::optional<std::uint32_t> lastRoundTripMs;
 };
 
-/// Start the USB tasks at program startup. Returns whether commands are available.
+/// Start USB RX and TX. A failed TX setup can be retried without restarting RX.
+/// Returns whether the command transmitter is ready.
 bool start();
 
 /// Queue a command without waiting for USB or an acknowledgment.
@@ -40,9 +43,8 @@ inline RequestId ping() { return sendCommand(Command::Ping); }
 /// remain available; invalid, unissued, and evicted IDs return Unknown.
 CommandResult commandResult(RequestId id);
 
+/// recentPingAck is true for 1.5 seconds after a matched PING reply.
 LinkStatus linkStatus();
-/// True for 1.5 seconds after the most recent matched OK. Call ping() to probe.
-inline bool isConnected() { return linkStatus().connected; }
 
 using OtosHandler = void (*)(void* context, const OtosMeasurement& measurement);
 /// Install the OTOS consumer. It runs in the receiver task and should return

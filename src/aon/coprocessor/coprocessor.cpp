@@ -1,20 +1,61 @@
 #include "aon/coprocessor/coprocessor.hpp"
 
+#include <atomic>
+#include <cstdio>
+#include <fcntl.h>
 #include <mutex>
+#include <unistd.h>
 
+#include "pros/apix.h"
 #include "pros/rtos.hpp"
-#include "command-requests.hpp"
 #include "protocol.hpp"
-#include "serial-transport.hpp"
+
+ENABLE_BANNER(false)
 
 namespace aon::coprocessor {
 namespace {
 
+class SerialTransport {
+ public:
+  static bool muteConsole() {
+    constexpr std::uintptr_t kStdoutStream = 0x74756f73;  // "sout", little endian
+    return pros::c::serctl(SERCTL_DEACTIVATE, reinterpret_cast<void*>(kStdoutStream)) == 0;
+  }
+
+  bool configureTx() {
+    // Own one descriptor for the run. Retrying setup or task allocation
+    // reuses it, including on kernels that retain the stream's metadata on close.
+    if (commandFd < 0) commandFd = ::open("/ser/copr", O_WRONLY);
+    return commandFd >= 0 &&
+           pros::c::fdctl(commandFd, SERCTL_ACTIVATE, nullptr) == 0 &&
+           pros::c::serctl(SERCTL_DISABLE_COBS, nullptr) == 0;
+  }
+
+  static char readByte() {
+    while (true) {
+      const int byte = std::fgetc(stdin);
+      if (byte != EOF) return static_cast<char>(byte);
+      std::clearerr(stdin);
+      pros::delay(10);
+    }
+  }
+
+  bool write(std::string_view bytes) const {
+    // PROS 4.2.2 does not retain SERCTL_NOBLKWRITE. Only the TX task can wait
+    // here, and each frame goes through one write call.
+    return ::write(commandFd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
+  }
+
+ private:
+  int commandFd = -1;
+};
+
+pros::Mutex startupMutex;
 pros::Mutex stateMutex;
 CommandRequests requests;
 SerialTransport transport;
 pros::task_t receiveTask = nullptr;
-pros::task_t transmitTask = nullptr;
+std::atomic<pros::task_t> transmitTask{nullptr};
 OtosHandler otosHandler = nullptr;
 void* otosContext = nullptr;
 
@@ -49,6 +90,7 @@ void transmit(void*) {
     }();
     if (!transmission) continue;
 
+    // ACKs, deadlines, and OTOS routing remain available while USB is blocked.
     const bool written = transport.write(transmission->frame.view());
     std::lock_guard<pros::Mutex> lock(stateMutex);
     requests.finishWrite(transmission->id, written, nowMs());
@@ -58,25 +100,29 @@ void transmit(void*) {
 }  // namespace
 
 bool start() {
-  std::lock_guard<pros::Mutex> lock(stateMutex);
-  if (receiveTask) return transmitTask != nullptr;
-  receiveTask = pros::c::task_create(receive, nullptr, TASK_PRIORITY_DEFAULT - 1,
-                                    TASK_STACK_DEPTH_DEFAULT, "Coprocessor RX");
-  if (!receiveTask) return false;
+  std::lock_guard<pros::Mutex> lock(startupMutex);
+  if (transmitTask.load()) return true;
 
-  if (!transport.open()) return false;
-  transmitTask = pros::c::task_create(transmit, nullptr, TASK_PRIORITY_DEFAULT - 1,
-                                     TASK_STACK_DEPTH_DEFAULT, "Coprocessor TX");
-  if (transmitTask) return true;
-  transport.close();
-  return false;
+  // Silence stdout even if setup fails and the GUI retries later.
+  const bool consoleMuted = SerialTransport::muteConsole();
+  if (!receiveTask) {
+    receiveTask = pros::c::task_create(receive, nullptr, TASK_PRIORITY_DEFAULT - 1,
+                                     TASK_STACK_DEPTH_DEFAULT, "Coprocessor RX");
+  }
+  if (!receiveTask || !consoleMuted || !transport.configureTx()) return false;
+
+  const auto task = pros::c::task_create(transmit, nullptr, TASK_PRIORITY_DEFAULT - 1,
+                                        TASK_STACK_DEPTH_DEFAULT, "Coprocessor TX");
+  transmitTask.store(task);
+  return task != nullptr;
 }
 
 RequestId sendCommand(Command command) {
+  const auto task = transmitTask.load();
+  if (!task) return 0;
   std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
-  if (!lock || !transmitTask) return 0;
+  if (!lock) return 0;
   const auto id = requests.queue(command, nowMs());
-  const auto task = transmitTask;
   lock.unlock();
   if (id != 0) pros::c::task_notify(task);
   return id;
@@ -89,7 +135,9 @@ CommandResult commandResult(RequestId id) {
 
 LinkStatus linkStatus() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  return requests.status(nowMs());
+  auto status = requests.status(nowMs());
+  status.txAvailable = transmitTask.load() != nullptr;
+  return status;
 }
 
 void setOtosHandler(OtosHandler handler, void* context) {

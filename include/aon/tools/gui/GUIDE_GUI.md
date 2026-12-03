@@ -40,12 +40,12 @@ Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 #define TESTING_AUTONOMOUS false  // Competition mode (default)
 ```
 
-`aon::gui` holds a `GuiDebug` in both modes so the coprocessor readout can use
-the shared Data screen.
+`aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
+testing mode. Both provide a read-only [PI LINK screen](../../../../docs/brain-to-pi.md).
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|
-| `true` | **AUTONS** and **DEBUG** |
+| `true` | **AUTONS**, **DEBUG**, and **PI LINK** |
 | `false` | **AUTONS** and **PI LINK** |
 
 **If failing to switch between them delete bin file and d file**
@@ -649,7 +649,7 @@ No. The Auton Runner calls the selected function **synchronously** in the GUI lo
 ### Data screen shows "No Data Registered"?
 
 1. Call `setDataRegister(...)` before the GUI task starts.
-2. Rebuild with `pros build`, then open **PI LINK** or **DEBUG → DATA**.
+2. Rebuild with `pros build`, then open **DEBUG → DATA**.
 
 ### Graph not updating?
 
@@ -1187,7 +1187,7 @@ Debug mode is controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../consta
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---------------------|------------|
-| `true` | **AUTONS** and **DEBUG** |
+| `true` | **AUTONS**, **DEBUG**, and **PI LINK** |
 | `false` | **AUTONS** and **PI LINK** |
 
 ### Use Cases
@@ -1342,7 +1342,7 @@ void opcontrol() {
 
 1. **Call `setDataRegister` in `initialize()`** before starting the GUI task so the screen can load its entries.
 2. **Use `registerDataEntry` inside the callback**: Entries must be registered inside the lambda passed to `setDataRegister`, not outside it
-3. **Rebuild** with `pros build` and open **PI LINK** or **DEBUG → DATA**.
+3. **Rebuild** with `pros build` and open **DEBUG → DATA**.
 
 ### Graph not updating?
 

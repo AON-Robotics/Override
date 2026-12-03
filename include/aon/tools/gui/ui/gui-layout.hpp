@@ -60,7 +60,15 @@ inline const ui::Button BackBtnBlue  = {10, 10, 70, 40, "BACK", pros::Color::dar
 inline const ui::Button BackBtnGreen = {10, 10, 70, 40, "BACK", pros::Color::dark_green, pros::Color::white};
 
 // Main menu buttons
-inline const ui::Button AutonsBtn = {0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT, "AUTONS", pros::Color::green, pros::Color::white};
+inline constexpr int mainButtonWidth = BRAIN_SCREEN_WIDTH / (TESTING_AUTONOMOUS ? 3 : 2);
+inline const ui::Button AutonsBtn = {0, BRAIN_SCREEN_HEIGHT - 50, mainButtonWidth - 1,
+                                    BRAIN_SCREEN_HEIGHT - 1, "AUTONS", pros::Color::green};
+inline const ui::Button PiLinkBtn = {BRAIN_SCREEN_WIDTH - mainButtonWidth, BRAIN_SCREEN_HEIGHT - 50,
+                                   BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1,
+                                   "PI LINK", pros::Color::gray};
+inline const ui::Button DebugBtn = {BRAIN_SCREEN_WIDTH / 3, BRAIN_SCREEN_HEIGHT - 50,
+                                  BRAIN_SCREEN_WIDTH * 2 / 3 - 1, BRAIN_SCREEN_HEIGHT - 1,
+                                  "DEBUG", pros::Color::gray};
 inline const ui::Button redBtn    = {45, BRAIN_SCREEN_HEIGHT / 2 - 30, 145, BRAIN_SCREEN_HEIGHT / 2 + 30, "RED", pros::Color::red, pros::Color::white};
 inline const ui::Button blueBtn   = {BRAIN_SCREEN_WIDTH - 130, BRAIN_SCREEN_HEIGHT / 2 - 30, BRAIN_SCREEN_WIDTH - 30, BRAIN_SCREEN_HEIGHT / 2 + 30, "BLUE", pros::Color::blue, pros::Color::white};
 inline const ui::Button skillsBtn = {BRAIN_SCREEN_WIDTH / 2 - 60, BRAIN_SCREEN_HEIGHT - 100, BRAIN_SCREEN_WIDTH / 2 + 80, BRAIN_SCREEN_HEIGHT - 50, "SKILLS", pros::Color::green, pros::Color::white};

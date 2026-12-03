@@ -27,7 +27,7 @@ inline void Initialize() {
 /// Log an error inside the project
 /// \param message Message to be added with the error
 static inline void Error(const std::string& message) {
-  // PROS always transmits stderr, even with the debug stream switched off.
+  // The coprocessor mutes stdout. PROS always forwards stderr to the same port.
   std::printf("[ERROR] %s\n", message.c_str());
 }
 

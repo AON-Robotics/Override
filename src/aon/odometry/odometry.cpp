@@ -183,7 +183,7 @@ void Odometry::initialize() {
   coprocessor::setOtosHandler(
       [](void* context, const coprocessor::OtosMeasurement& measurement) {
         static_cast<Odometry*>(context)->acceptPose(
-            Pose(measurement.x, measurement.y, measurement.heading));
+            Pose(measurement.xInches, measurement.yInches, measurement.headingDegrees));
       },
       this);
   while (true) {

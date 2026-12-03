@@ -11,6 +11,8 @@ namespace aon::coprocessor {
 namespace {
 
 constexpr auto kMaxId = std::numeric_limits<RequestId>::max();
+constexpr std::uint64_t kResponseTimeoutMs = 250;
+constexpr std::uint64_t kRecentPingAckMs = 1500;
 
 std::string_view commandName(Command command) {
   switch (command) {
@@ -21,15 +23,15 @@ std::string_view commandName(Command command) {
 
 bool parseOtos(const char* cursor, OtosMeasurement& result) {
   char* end = nullptr;
-  const double x = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',' || !std::isfinite(x)) return false;
+  const double xInches = std::strtod(cursor, &end);
+  if (end == cursor || *end != ',' || !std::isfinite(xInches)) return false;
   cursor = end + 1;
-  const double y = std::strtod(cursor, &end);
-  if (end == cursor || *end != ',' || !std::isfinite(y)) return false;
+  const double yInches = std::strtod(cursor, &end);
+  if (end == cursor || *end != ',' || !std::isfinite(yInches)) return false;
   cursor = end + 1;
-  const double heading = std::strtod(cursor, &end);
-  if (end == cursor || *end != '\0' || !std::isfinite(heading)) return false;
-  result = {x, y, heading};
+  const double headingDegrees = std::strtod(cursor, &end);
+  if (end == cursor || *end != '\0' || !std::isfinite(headingDegrees)) return false;
+  result = {xInches, yInches, headingDegrees};
   return true;
 }
 
@@ -93,6 +95,87 @@ CommandFrame encodeCommand(Command command, RequestId id) {
   *result.ptr = '\n';
   frame.length = result.ptr + 1 - frame.bytes.data();
   return frame;
+}
+
+RequestId CommandRequests::queue(Command command, std::uint64_t nowMs) {
+  expire(nowMs);
+  // A timed-out write may still be blocked in PROS. Keep new requests out of
+  // the queue until that write returns.
+  if (pending || writingId != 0 || lastId == kMaxId) return 0;
+
+  const RequestId id = lastId + 1;
+  const CommandFrame frame = encodeCommand(command, id);
+  if (frame.length == 0) return 0;
+
+  lastId = id;
+  pending = PendingRequest{{id, frame}, nowMs, std::nullopt};
+  return id;
+}
+
+std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs) {
+  expire(nowMs);
+  if (!pending || pending->sentMs) return std::nullopt;
+
+  pending->sentMs = nowMs;
+  writingId = pending->transmission.id;
+  return pending->transmission;
+}
+
+void CommandRequests::finishWrite(RequestId id, bool written, std::uint64_t nowMs) {
+  expire(nowMs);
+  if (id == 0 || writingId != id) return;
+
+  writingId = 0;
+  if (!written && pending && pending->transmission.id == id) {
+    complete({CommandOutcome::WriteFailed, std::nullopt});
+  }
+}
+
+void CommandRequests::acknowledge(RequestId id, std::uint64_t nowMs) {
+  expire(nowMs);
+  if (!pending || !pending->sentMs || pending->transmission.id != id) return;
+
+  const auto roundTripMs = static_cast<std::uint32_t>(nowMs - *pending->sentMs);
+  lastAckMs = nowMs;
+  complete({CommandOutcome::Acknowledged, roundTripMs});
+}
+
+CommandResult CommandRequests::result(RequestId id, std::uint64_t nowMs) {
+  expire(nowMs);
+  if (id == 0) return {};
+  if (pending && pending->transmission.id == id) {
+    return {CommandOutcome::Pending, std::nullopt};
+  }
+  for (const auto& entry : completed) {
+    if (entry.id == id) return entry.result;
+  }
+  return {};
+}
+
+LinkStatus CommandRequests::status(std::uint64_t nowMs) {
+  expire(nowMs);
+  LinkStatus snapshot = link;
+  snapshot.recentPingAck = lastAckMs && nowMs - *lastAckMs < kRecentPingAckMs;
+  return snapshot;
+}
+
+void CommandRequests::expire(std::uint64_t nowMs) {
+  if (pending && nowMs - pending->queuedMs >= kResponseTimeoutMs) {
+    complete({CommandOutcome::TimedOut, std::nullopt});
+  }
+}
+
+void CommandRequests::complete(CommandResult result) {
+  completed[nextCompletion] = {pending->transmission.id, result};
+  nextCompletion = (nextCompletion + 1) % completed.size();
+  pending.reset();
+
+  if (result.outcome == CommandOutcome::Acknowledged) {
+    ++link.acknowledgments;
+    link.lastRoundTripMs = result.roundTripMs;
+  } else {
+    ++link.failures;
+  }
 }
 
 }  // namespace aon::coprocessor
