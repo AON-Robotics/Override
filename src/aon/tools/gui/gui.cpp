@@ -169,13 +169,6 @@ void Gui::handleMainMenuTouch(
   }
 }
 
-void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
-  if (backBtnGray.isHit(touchStatus.x, touchStatus.y)) {
-    currentScreen = MainMenu;
-    displayMainMenu();
-  }
-}
-
 void Gui::handleAutonMenuTouch() {
   if (currentScreen != AutonMenu) return;
 

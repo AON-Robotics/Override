@@ -66,6 +66,7 @@ namespace aon {
         std::uint32_t lastPacketMs = 0;
         std::uint32_t lastEstimateMs = 0;
         bool hasPacket = false;
+        bool hasRawPose = false;
         bool originPending = true;
         bool sparkConsumed = false;
         bool hasTrackingSample = false;
@@ -85,7 +86,9 @@ namespace aon {
         pros::MotorGroup* driveRight = nullptr;
         int poseSource = 0;
 
-        void acceptPose(const Pose& raw);
+        void resetEstimate(const Pose& pose);
+        void invalidateOtos();
+        void acceptPose(const Pose& raw, bool newFrame);
 
     public: 
         Odometry(short left, short right, short back, short gps, short gyro);

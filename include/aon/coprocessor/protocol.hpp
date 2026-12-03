@@ -12,14 +12,19 @@ struct Packet {
   enum class Type { None, Acknowledgment, Otos };
   Type type = Type::None;
   RequestId acknowledgmentId = 0;
+  std::optional<CommandError> error;
+  std::optional<OtosStatus> otosStatus;
   OtosMeasurement otos{};
 };
 
 class PacketReader {
  public:
-  Packet feed(char byte);
+  // Publish a packet only when a complete, valid line has arrived.
+  bool feed(char byte, Packet& packet);
 
  private:
+  bool finishLine(Packet& packet);
+
   // Match the previous OTOS receiver's limit of 95 data characters.
   char line[96]{};
   std::size_t length = 0;
@@ -35,26 +40,42 @@ struct CommandFrame {
   std::string_view view() const { return {bytes.data(), length}; }
 };
 
-CommandFrame encodeCommand(Command command, RequestId id);
+constexpr std::uint64_t kOtosPoseTimeoutMs = 300;
+
+bool validSetPose(const OtosMeasurement& pose);
+bool changesCoordinates(Command command);
+CommandFrame encodeCommand(Command command, RequestId id,
+                           std::optional<OtosMeasurement> pose = std::nullopt);
 
 struct Transmission {
   RequestId id;
   CommandFrame frame;
 };
 
+enum class WriteResult { Written, Failed, Disconnected };
+enum class PoseDisposition { Discard, Sample, NewFrame };
+
 // Owned by the coprocessor service. The caller serializes access.
 class CommandRequests {
  public:
-  RequestId queue(Command command, std::uint64_t nowMs);
-  std::optional<Transmission> beginTransmission(std::uint64_t nowMs);
-  void finishWrite(RequestId id, bool written, std::uint64_t nowMs);
-  void acknowledge(RequestId id, std::uint64_t nowMs);
+  RequestId queue(Command command, std::uint64_t nowMs,
+                  std::optional<OtosMeasurement> pose = std::nullopt);
+  std::optional<Transmission> beginTransmission(std::uint64_t nowMs,
+                                                bool autonomousActive = false);
+  void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
+  void acknowledge(const Packet& packet, std::uint64_t nowMs);
+  void disconnected(std::uint64_t nowMs);
   CommandResult result(RequestId id, std::uint64_t nowMs);
   LinkStatus status(std::uint64_t nowMs);
+  OtosSyncState syncState(std::uint64_t nowMs);
+  PoseDisposition receivePose(std::uint64_t nowMs);
+  // Returns false only while a dispatched mutation is awaiting its outcome.
+  bool prepareForAutonomous(std::uint64_t nowMs);
 
  private:
   struct PendingRequest {
     Transmission transmission;
+    Command command;
     std::uint64_t queuedMs;
     std::optional<std::uint64_t> sentMs;
   };
@@ -73,6 +94,9 @@ class CommandRequests {
   std::array<CompletedRequest, 8> completed{};
   std::size_t nextCompletion = 0;
   std::optional<std::uint64_t> lastAckMs;
+  OtosSyncState otosSync = OtosSyncState::Tracking;
+  OtosSyncState previousSync = OtosSyncState::Tracking;
+  std::uint64_t mutationAckMs = 0;
   LinkStatus link;
 };
 

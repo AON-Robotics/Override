@@ -120,7 +120,8 @@ bool Odometry::isImuFusing() {
 
 double Odometry::getOtosDegrees() {
   pose_mutex.take(TIMEOUT_MAX);
-  const double heading = fieldOrigin.theta + rawPose.theta - rawOrigin.theta;
+  const double heading = hasRawPose && !hasPacket ? PROS_ERR_F :
+                         fieldOrigin.theta + rawPose.theta - rawOrigin.theta;
   pose_mutex.give();
   return heading;
 }
@@ -137,11 +138,17 @@ void Odometry::setRadians(double radians) { setDegrees(radians * 180.0 / M_PI); 
 
 void Odometry::resetCurrent(double x, double y, double theta) {
   pose_mutex.take(TIMEOUT_MAX);
-  fieldOrigin = Pose(x, y, theta);
+  resetEstimate(Pose(x, y, theta));
+  pose_mutex.give();
+}
+
+// Called with pose_mutex held.
+void Odometry::resetEstimate(const Pose& pose) {
+  fieldOrigin = pose;
   rawOrigin = rawPose;
   originPending = !hasPacket;
   currentPose = fieldOrigin;
-  headingFusion.reset(theta);
+  headingFusion.reset(pose.theta);
   fallbackHeading = 0.0;
   sparkConsumed = false;
   wasSparkFresh = false;
@@ -150,27 +157,40 @@ void Odometry::resetCurrent(double x, double y, double theta) {
   hasMotorSample = false;
   poseSource = 0;
   imuFusing = false;
-  pose_mutex.give();
 }
 
 void Odometry::resetInitial() {
   resetCurrent(INITIAL_ODOMETRY_X, INITIAL_ODOMETRY_Y, INITIAL_ODOMETRY_THETA);
 }
 
-void Odometry::acceptPose(const Pose& raw) {
+void Odometry::invalidateOtos() {
+  pose_mutex.take(TIMEOUT_MAX);
+  hasPacket = false;
+  wasSparkFresh = false;
+  if (poseSource == 3) poseSource = 0;
+  if (poseSource == 4) poseSource = 2;
+  pose_mutex.give();
+}
+
+void Odometry::acceptPose(const Pose& raw, bool newFrame) {
   pose_mutex.take(TIMEOUT_MAX);
   Pose continuous = raw;
-  if (hasPacket) {
+  if (!newFrame && hasRawPose) {
     continuous.theta += 360.0 * std::round((rawPose.theta - raw.theta) / 360.0);
   }
   rawPose = continuous;
+  hasRawPose = true;
   sparkConsumed = false;
-  if (originPending) {
+  lastPacketMs = pros::millis();
+  hasPacket = true;
+  if (newFrame) {
+    resetEstimate(raw);
+    lastEstimateMs = lastPacketMs;
+    poseSource = 3;
+  } else if (originPending) {
     rawOrigin = continuous;
     originPending = false;
   }
-  lastPacketMs = pros::millis();
-  hasPacket = true;
   pose_mutex.give();
 }
 
@@ -181,9 +201,15 @@ void Odometry::initialize() {
   gyroscope.reset(true);
 #endif
   coprocessor::setOtosHandler(
-      [](void* context, const coprocessor::OtosMeasurement& measurement) {
-        static_cast<Odometry*>(context)->acceptPose(
-            Pose(measurement.xInches, measurement.yInches, measurement.headingDegrees));
+      [](void* context, const std::optional<coprocessor::OtosMeasurement>& measurement,
+         bool newFrame) {
+        auto& odometry = *static_cast<Odometry*>(context);
+        if (measurement) {
+          odometry.acceptPose(Pose(measurement->xInches, measurement->yInches,
+                                   measurement->headingDegrees), newFrame);
+        } else {
+          odometry.invalidateOtos();
+        }
       },
       this);
   while (true) {
@@ -207,8 +233,8 @@ void Odometry::update() {
   const double imuRotation = 0.0;
   const bool imuValid = false;
 #endif
-  const std::uint32_t nowMs = pros::millis();
   pose_mutex.take(TIMEOUT_MAX);
+  const std::uint32_t nowMs = pros::millis();
   const bool trackingValid = leftValid && rightValid;
   const bool motorsValid = motorLeftValid && motorRightValid;
   const bool sparkFresh = hasPacket && nowMs - lastPacketMs <= kPoseTimeoutMs;

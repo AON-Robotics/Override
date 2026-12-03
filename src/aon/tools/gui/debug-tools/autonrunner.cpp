@@ -2,6 +2,8 @@
 #include <cmath>
 #include <string>
 
+#include "aon/coprocessor/coprocessor.hpp"
+
 namespace aon {
 
 // ============================================================================
@@ -320,6 +322,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
     return;
   }
 
+  if (!coprocessor::beginAutonomousTest()) return;
   autonomousReader->AddFunction("autonomous", [this]{ return invokeSelectedAuton(); });
   autonRunning = true;
   autonCompleted = false;
@@ -327,6 +330,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
 
   const int result = autonomousReader->ExecuteFunction("autonomous");
 
+  coprocessor::endAutonomousTest();
   autonRunning = false;
   autonCompleted = result != -1;
   DisplayAutonRunner();  // show cyan completed state

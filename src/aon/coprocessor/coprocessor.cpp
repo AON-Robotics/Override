@@ -1,21 +1,28 @@
 #include "aon/coprocessor/coprocessor.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
 #include <mutex>
 #include <unistd.h>
 
 #include "pros/apix.h"
+#include "pros/misc.hpp"
 #include "pros/rtos.hpp"
 #include "aon/coprocessor/protocol.hpp"
 
+// The PROS macro checks GCC's file-scope spelling of __FUNCTION__.
+#ifndef __INTELLISENSE__
 ENABLE_BANNER(false)
+#endif
 
 namespace aon::coprocessor {
 namespace {
 
-constexpr std::uint64_t kOtosPoseTimeoutMs = 300;
+bool disconnectedError(int error) {
+  return error == ENODEV || error == ENXIO || error == ENOTCONN || error == EPIPE || error == EIO;
+}
 
 class SerialTransport {
  public:
@@ -33,19 +40,26 @@ class SerialTransport {
            pros::c::serctl(SERCTL_DISABLE_COBS, nullptr) == 0;
   }
 
-  static char readByte() {
+  // A silent USB link supplies no disconnect indication in PROS. Report
+  // explicit I/O errors separately and let the request deadline cover silence.
+  static std::optional<char> readByte() {
     while (true) {
+      errno = 0;
       const int byte = std::fgetc(stdin);
       if (byte != EOF) return static_cast<char>(byte);
+      const bool disconnected = std::ferror(stdin) && disconnectedError(errno);
       std::clearerr(stdin);
+      if (disconnected) return std::nullopt;
       pros::delay(10);
     }
   }
 
-  bool write(std::string_view bytes) const {
+  WriteResult write(std::string_view bytes) const {
     // PROS 4.2.2 does not retain SERCTL_NOBLKWRITE. Only the TX task can wait
     // here, and each frame goes through one write call.
-    return ::write(commandFd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
+    const auto count = ::write(commandFd, bytes.data(), bytes.size());
+    if (count == static_cast<ssize_t>(bytes.size())) return WriteResult::Written;
+    return count < 0 && disconnectedError(errno) ? WriteResult::Disconnected : WriteResult::Failed;
   }
 
  private:
@@ -62,27 +76,58 @@ OtosHandler otosHandler = nullptr;
 void* otosContext = nullptr;
 std::optional<OtosMeasurement> latestOtos;
 std::uint64_t lastOtosMs = 0;
+bool autonomousTestActive = false;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
+// Called with stateMutex held.
+std::optional<OtosMeasurement> freshOtosPose(std::uint64_t now) {
+  return now - lastOtosMs <= kOtosPoseTimeoutMs ? latestOtos : std::nullopt;
+}
+
+bool autonomousActive() {
+  return autonomousTestActive ||
+         (pros::competition::is_autonomous() && !pros::competition::is_disabled());
+}
+
+// Serialize delivery and invalidation with queueing so an RX callback cannot
+// publish an old sample after the mutation has invalidated odometry.
+void invalidateOtos() {
+  if (!latestOtos) return;
+  latestOtos.reset();
+  if (otosHandler) otosHandler(otosContext, std::nullopt, false);
+}
+
 void receive(void*) {
   PacketReader reader;
+  Packet packet;
   while (true) {
-    const Packet packet = reader.feed(SerialTransport::readByte());
-    if (packet.type == Packet::Type::Acknowledgment) {
-      std::lock_guard<pros::Mutex> lock(stateMutex);
-      requests.acknowledge(packet.acknowledgmentId, nowMs());
-    } else if (packet.type == Packet::Type::Otos) {
-      OtosHandler handler;
-      void* context;
+    const auto byte = SerialTransport::readByte();
+    if (!byte) {
+      reader = {};
       {
         std::lock_guard<pros::Mutex> lock(stateMutex);
-        latestOtos = packet.otos;
-        lastOtosMs = nowMs();
-        handler = otosHandler;
-        context = otosContext;
+        requests.disconnected(nowMs());
+        invalidateOtos();
       }
-      if (handler) handler(context, packet.otos);
+      pros::delay(10);
+      continue;
+    }
+    if (!reader.feed(*byte, packet)) continue;
+
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    const auto now = nowMs();
+    if (packet.type == Packet::Type::Acknowledgment) {
+      requests.acknowledge(packet, now);
+      continue;
+    }
+
+    const auto disposition = requests.receivePose(now);
+    if (disposition == PoseDisposition::Discard) continue;
+    latestOtos = packet.otos;
+    lastOtosMs = now;
+    if (otosHandler) {
+      otosHandler(otosContext, latestOtos, disposition == PoseDisposition::NewFrame);
     }
   }
 }
@@ -92,14 +137,45 @@ void transmit(void*) {
     pros::c::task_notify_take(true, TIMEOUT_MAX);
     const auto transmission = [] {
       std::lock_guard<pros::Mutex> lock(stateMutex);
-      return requests.beginTransmission(nowMs());
+      return requests.beginTransmission(nowMs(), autonomousActive());
     }();
     if (!transmission) continue;
 
     // ACKs, deadlines, and OTOS routing remain available while USB is blocked.
-    const bool written = transport.write(transmission->frame.view());
+    const auto written = transport.write(transmission->frame.view());
     std::lock_guard<pros::Mutex> lock(stateMutex);
     requests.finishWrite(transmission->id, written, nowMs());
+    if (written == WriteResult::Disconnected) invalidateOtos();
+  }
+}
+
+CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt) {
+  if (command == Command::SetPose && (!pose || !validSetPose(*pose))) {
+    return {0, CommandOutcome::InvalidArguments};
+  }
+  const auto task = transmitTask.load();
+  if (!task) return {0, CommandOutcome::Disconnected};
+  std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
+  if (!lock) return {0, CommandOutcome::Busy};
+  const bool mutation = changesCoordinates(command);
+  if (mutation && autonomousActive()) return {0, CommandOutcome::AutonomousActive};
+  if (mutation && !otosHandler) return {0, CommandOutcome::Busy};
+  const auto id = requests.queue(command, nowMs(), pose);
+  if (id == 0) return {0, CommandOutcome::Busy};
+  if (mutation) invalidateOtos();
+  lock.unlock();
+  pros::c::task_notify(task);
+  return {id, CommandOutcome::Pending};
+}
+
+void waitForOtosMutation() {
+  while (true) {
+    {
+      std::lock_guard<pros::Mutex> lock(stateMutex);
+      if (requests.prepareForAutonomous(nowMs())) return;
+    }
+    // Let RX and the request deadline advance before starting motion.
+    pros::delay(5);
   }
 }
 
@@ -124,15 +200,12 @@ bool start() {
 }
 
 RequestId sendCommand(Command command) {
-  const auto task = transmitTask.load();
-  if (!task) return 0;
-  std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
-  if (!lock) return 0;
-  const auto id = requests.queue(command, nowMs());
-  lock.unlock();
-  if (id != 0) pros::c::task_notify(task);
-  return id;
+  return submit(command).id;
 }
+
+CommandSubmission resetTracking() { return submit(Command::ResetTracking); }
+CommandSubmission setPose(const OtosMeasurement& pose) { return submit(Command::SetPose, pose); }
+CommandSubmission getStatus() { return submit(Command::GetStatus); }
 
 CommandResult commandResult(RequestId id) {
   std::lock_guard<pros::Mutex> lock(stateMutex);
@@ -141,15 +214,45 @@ CommandResult commandResult(RequestId id) {
 
 LinkStatus linkStatus() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  auto status = requests.status(nowMs());
+  const auto now = nowMs();
+  auto status = requests.status(now);
   status.txAvailable = transmitTask.load() != nullptr;
+  status.otosPose = freshOtosPose(now);
   return status;
 }
 
 std::optional<OtosMeasurement> latestOtosPose() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  if (nowMs() - lastOtosMs > kOtosPoseTimeoutMs) return std::nullopt;
-  return latestOtos;
+  return freshOtosPose(nowMs());
+}
+
+OtosSyncState otosSyncState() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  return requests.syncState(nowMs());
+}
+
+bool prepareForAutonomous() {
+  {
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    if (autonomousTestActive) return false;
+  }
+  waitForOtosMutation();
+  return true;
+}
+
+bool beginAutonomousTest() {
+  {
+    std::lock_guard<pros::Mutex> lock(stateMutex);
+    if (autonomousActive()) return false;
+    autonomousTestActive = true;
+  }
+  waitForOtosMutation();
+  return true;
+}
+
+void endAutonomousTest() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  autonomousTestActive = false;
 }
 
 void setOtosHandler(OtosHandler handler, void* context) {
