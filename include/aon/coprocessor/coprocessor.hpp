@@ -13,16 +13,16 @@ struct OtosMeasurement {
 
 using RequestId = std::uint32_t;
 
-enum class Command { Ping, ResetTracking, GetStatus };
+enum class Command { Ping, ResetTracking, SetPose, GetStatus };
 enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
-  Rejected, HardwareFailure, Busy, InvalidArguments, RobotEnabled, ResetDisabled,
+  Rejected, HardwareFailure, Busy, InvalidArguments, RobotEnabled, CheckpointInvalid, FrameUnavailable,
   UnknownOutcome,
 };
 
 enum class CommandError {
   InvalidArguments, OtosUnavailable, OtosUnhealthy, Unsupported, Busy,
-  DuplicateRequest, HardwareFailure, ResetDisabled,
+  DuplicateRequest, StaleCheckpoint, NotStationary, HardwareFailure,
 };
 enum class OtosHealth {
   Unknown, Healthy, Warning, Fatal, I2cFailure, ReferenceLost, InvalidMeasurement,
@@ -82,10 +82,23 @@ bool start();
 RequestId sendCommand(Command command);
 inline RequestId ping() { return sendCommand(Command::Ping); }
 
-/// Attempt Zero Odometry while disabled. Live reset requires a hardware
-/// interlock that is unavailable on the USB-only link.
-CommandSubmission resetTracking();
+using CheckpointId = std::uint32_t;
+using StationaryCheck = bool (*)();
+
+/// Open a short-lived checkpoint in official autonomous. The check runs at submission and from
+/// the service tasks and must be fast and safe to call concurrently. Keep the
+/// robot stationary through completion or through recovery after an unknown result.
+CheckpointId beginStationaryCheckpoint(StationaryCheck stationary);
+bool endStationaryCheckpoint(CheckpointId checkpoint);
+
+/// With no checkpoint, mutations are permitted only while disabled.
+CommandSubmission resetTracking(CheckpointId checkpoint = 0);
+CommandSubmission setPose(const OtosMeasurement& pose, CheckpointId checkpoint = 0);
 CommandSubmission getStatus();
+
+/// Cooperatively poll until complete. At the deadline, withdraw unsent work;
+/// a dispatched mutation can have an unknown outcome.
+CommandResult waitForCommand(RequestId id, std::uint32_t timeoutMs);
 
 /// Poll by ID without waiting for the peer. The eight most recent completions
 /// remain available; invalid, unissued, and evicted IDs return Unknown.

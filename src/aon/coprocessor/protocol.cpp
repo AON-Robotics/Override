@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <limits>
 
 namespace aon::coprocessor {
@@ -11,11 +12,12 @@ namespace {
 
 constexpr auto kMaxId = std::numeric_limits<RequestId>::max();
 constexpr std::uint64_t kResponseTimeoutMs = 250;
+constexpr std::uint64_t kMutationTimeoutMs = 500;
 constexpr std::uint64_t kRecentPingAckMs = 1500;
 
 constexpr const char* kErrors[] = {
     "INVALID_ARGUMENTS", "OTOS_UNAVAILABLE", "OTOS_UNHEALTHY", "UNSUPPORTED",
-    "BUSY", "DUPLICATE_REQUEST", "HARDWARE_FAILURE", "RESET_DISABLED"};
+    "BUSY", "DUPLICATE_REQUEST", "STALE_CHECKPOINT", "NOT_STATIONARY", "HARDWARE_FAILURE"};
 constexpr const char* kHealth[] = {
     "UNKNOWN", "HEALTHY", "WARNING", "FATAL", "I2C_FAILURE", "REFERENCE_LOST",
     "INVALID_MEASUREMENT"};
@@ -26,6 +28,7 @@ std::string_view commandName(Command command) {
   switch (command) {
     case Command::Ping: return "PING";
     case Command::ResetTracking: return "RESET_TRACKING";
+    case Command::SetPose: return "SET_POSE";
     case Command::GetStatus: return "GET_STATUS";
   }
   return {};
@@ -73,13 +76,19 @@ bool parseOtos(const char* cursor, Packet& packet) {
   const double heading = std::strtod(cursor, &end);
   if (end == cursor || !std::isfinite(heading)) return false;
   std::optional<FrameStamp> frame;
+  RequestId cause = 0;
   if (*end == ',') {
-    frame = parseFrame(end + 1);
-    if (!frame) return false;
+    const std::string_view tags(end + 1);
+    const auto comma = tags.rfind(',');
+    if (comma == std::string_view::npos) return false;
+    frame = parseFrame(tags.substr(0, comma));
+    const auto id = tags.substr(comma + 1);
+    if (!frame || (id != "0" && !parseId(id, cause))) return false;
   } else if (*end != '\0') {
     return false;
   }
   packet = {Packet::Type::Otos, 0, {}, {}, {x, y, heading}, frame};
+  packet.frameCause = cause;
   return true;
 }
 
@@ -106,26 +115,41 @@ bool parseAck(std::string_view fields, Packet& packet) {
   RequestId id = 0;
   if (!parseId(takeField(fields), id)) return false;
 
-  constexpr std::string_view kStatusPrefix = "OK,OTOS,";
-  constexpr std::string_view kResetPrefix = "OK,ZERO,";
-  constexpr std::string_view kErrorPrefix = "ERR,";
-  std::optional<OtosStatus> status;
-  std::optional<CommandError> error;
-  std::optional<FrameStamp> frame;
-  if (fields.substr(0, kStatusPrefix.size()) == kStatusPrefix) {
-    status = parseStatus(fields.substr(kStatusPrefix.size()));
-    if (!status) return false;
-  } else if (fields.substr(0, kResetPrefix.size()) == kResetPrefix) {
-    frame = parseFrame(fields.substr(kResetPrefix.size()));
-    if (!frame) return false;
-  } else if (fields.substr(0, kErrorPrefix.size()) == kErrorPrefix) {
-    error = parseEnum<CommandError>(fields.substr(kErrorPrefix.size()), kErrors);
-    if (!error) return false;
-  } else if (fields != "OK") {
-    return false;
+  using Phase = Packet::Phase;
+  packet = {};
+  packet.type = Packet::Type::Acknowledgment;
+  packet.acknowledgmentId = id;
+  if (fields == "OK") return true;
+  const auto result = takeField(fields);
+  if (result == "OK") {
+    const auto type = takeField(fields);
+    if (type == "OTOS") {
+      packet.otosStatus = parseStatus(fields);
+      return packet.otosStatus.has_value();
+    }
+    if (type == "ARM") {
+      packet.phase = Phase::Arm;
+      if (!parseId(takeField(fields), packet.ticket)) return false;
+    } else if (type == "FRAME") {
+      packet.phase = Phase::Frame;
+    } else {
+      return false;
+    }
+    packet.frame = parseFrame(fields);
+    return packet.frame.has_value();
   }
-  packet = {Packet::Type::Acknowledgment, id, error, status, {}, frame};
-  return true;
+  if (result != "ERR") return false;
+  if (fields.substr(0, 4) == "ARM,") {
+    packet.phase = Phase::Arm;
+    fields.remove_prefix(4);
+  } else if (fields.substr(0, 6) == "FRAME,") {
+    packet.phase = Phase::Frame;
+    fields.remove_prefix(6);
+    const auto id = takeField(fields);
+    if (id != "0" && !parseId(id, packet.ticket)) return false;
+  }
+  packet.error = parseEnum<CommandError>(fields, kErrors);
+  return packet.error.has_value();
 }
 
 }  // namespace
@@ -163,141 +187,191 @@ bool PacketReader::finishLine(Packet& packet) {
   return line[0] == 'O' && parseOtos(line + 2, packet);
 }
 
-CommandOutcome resetDenial(ResetPermission permission) {
-  return permission == ResetPermission::RobotEnabled ? CommandOutcome::RobotEnabled :
-                                                       CommandOutcome::ResetDisabled;
-}
+namespace {
 
-CommandFrame encodeCommand(Command command, RequestId id, std::optional<FrameStamp> stamp) {
+template <typename... Args>
+CommandFrame formatFrame(const char* format, Args... args) {
+  // Leave separate room for the snprintf terminator at the full wire limit.
+  char buffer[66];
+  const int count = std::snprintf(buffer, sizeof(buffer), format, args...);
+  if (count <= 0 || count >= static_cast<int>(sizeof(buffer))) return {};
   CommandFrame frame;
-  constexpr std::size_t kDelimiters = 3;  // 'C' and two commas
-  const auto name = commandName(command);
-  if (id == 0 || name.empty() || name.size() + kDelimiters >= frame.bytes.size() - 1) {
-    return {};
-  }
-  if ((command == Command::ResetTracking) != stamp.has_value() ||
-      (stamp && (stamp->session == 0 || stamp->generation == 0))) return {};
-  char* cursor = frame.bytes.data();
-  *cursor++ = 'C';
-  *cursor++ = ',';
-  cursor = std::copy(name.begin(), name.end(), cursor);
-  *cursor++ = ',';
-  char* end = frame.bytes.data() + frame.bytes.size() - 1;
-  const auto result = std::to_chars(cursor, end, id);
-  if (result.ec != std::errc{}) return {};
-  cursor = result.ptr;
-  if (stamp) {
-    for (const std::uint64_t field : {stamp->session, std::uint64_t{stamp->generation}}) {
-      if (cursor == end) return {};
-      *cursor++ = ',';
-      const auto formatted = std::to_chars(cursor, end, field);
-      if (formatted.ec != std::errc{}) return {};
-      cursor = formatted.ptr;
-    }
-  }
-  *cursor++ = '\n';
-  frame.length = cursor - frame.bytes.data();
+  std::copy_n(buffer, count, frame.bytes.begin());
+  frame.length = count;
   return frame;
 }
 
-RequestId CommandRequests::queue(Command command, std::uint64_t nowMs,
-                                 ResetPermission resetPermission) {
-  expire(nowMs);
-  // A timed-out write may still be blocked in PROS. Keep new requests out of
-  // the queue until that write returns.
-  if (pending || writingId != 0 || lastId == kMaxId) return 0;
-  const bool reset = command == Command::ResetTracking;
-  if (reset && (resetPermission != ResetPermission::Allowed || !trackingFrame ||
-                otosSync == OtosSyncState::AwaitingPose)) return 0;
-
-  const RequestId id = lastId + 1;
-  const CommandFrame frame = encodeCommand(command, id, reset ? trackingFrame : std::nullopt);
-  if (frame.length == 0) return 0;
-
-  lastId = id;
-  pending = PendingRequest{{id, frame}, command, nowMs, std::nullopt};
-  if (reset) {
-    previousSync = otosSync;
-    otosSync = OtosSyncState::AwaitingAcknowledgment;
-    resetFrame.reset();
-  }
-  return id;
+std::array<char, 14> wireTicket(std::uint64_t ticket) {
+  std::array<char, 14> value{};
+  std::to_chars(value.data(), value.data() + value.size() - 1, ticket, 36);
+  return value;
 }
 
-std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs,
-                                                               ResetPermission resetPermission) {
-  expire(nowMs);
-  if (!pending || pending->sentMs) return std::nullopt;
-  if (pending->command == Command::ResetTracking && resetPermission != ResetPermission::Allowed) {
-    complete({resetDenial(resetPermission)});
-    return std::nullopt;
-  }
+CommandFrame armFrame(RequestId id, CheckpointId checkpoint, const FrameStamp& frame) {
+  return formatFrame("C,ARM,%lu,%c,%llu,%lu\n", static_cast<unsigned long>(id),
+                     checkpoint ? 'A' : 'M', static_cast<unsigned long long>(frame.session),
+                     static_cast<unsigned long>(frame.generation));
+}
 
+}  // namespace
+
+bool isMutation(Command command) {
+  return command == Command::ResetTracking || command == Command::SetPose;
+}
+
+bool validTarget(const OtosMeasurement& pose) {
+  const auto validPosition = [](double value) {
+    return value >= -393.700 && value < 393.700 && std::round(value * 1000.0) < 393700;
+  };
+  return validPosition(pose.xInches) && validPosition(pose.yInches) &&
+         pose.headingDegrees >= -180 && pose.headingDegrees <= 180;
+}
+
+CommandFrame encodeCommand(Command command, RequestId id, std::uint64_t ticket,
+                           const OtosMeasurement& pose) {
+  const auto name = commandName(command);
+  if (id == 0 || name.empty() || isMutation(command) != (ticket != 0)) return {};
+  const auto wireId = static_cast<unsigned long>(id);
+  const auto token = wireTicket(ticket);
+  if (command == Command::SetPose) {
+    if (!validTarget(pose)) return {};
+    return formatFrame("C,SET_POSE,%lu,%s,%.3f,%.3f,%.3f\n", wireId, token.data(),
+                       pose.xInches, pose.yInches, pose.headingDegrees);
+  }
+  if (command == Command::ResetTracking) return formatFrame("C,RESET_TRACKING,%lu,%s\n", wireId, token.data());
+  return formatFrame("C,%s,%lu\n", name.data(), wireId);
+}
+
+CommandSubmission CommandRequests::queue(Command command, std::uint64_t nowMs,
+                                        CheckpointId checkpoint, const OtosMeasurement& pose) {
+  expire(nowMs);
+  if (pending || writingId || lastId == kMaxId) return {0, CommandOutcome::Busy};
+  const bool mutation = isMutation(command);
+  if (mutation && (otosSync != OtosSyncState::Tracking || !trackingFrame ||
+                   nowMs - lastPoseMs > kOtosPoseTimeoutMs)) {
+    return {0, CommandOutcome::FrameUnavailable};
+  }
+  if (command == Command::SetPose && !validTarget(pose)) return {0, CommandOutcome::InvalidArguments};
+  pending = PendingRequest{++lastId, command, nowMs, mutation ? Stage::ArmQueued : Stage::Queued,
+                           checkpoint, pose};
+  return {lastId, CommandOutcome::Pending};
+}
+
+std::optional<CheckpointId> CommandRequests::mutationCheckpoint() const {
+  if (pending && isMutation(pending->command)) return pending->checkpoint;
+  return std::nullopt;
+}
+
+bool CommandRequests::commitStarted() const {
+  return pending && (pending->stage == Stage::CommitSent || pending->stage == Stage::AwaitingPose);
+}
+
+std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs) {
+  expire(nowMs);
+  if (writingId) return std::nullopt;
+  if (revoke) {
+    const auto transmission = revoke;
+    revoke.reset();
+    return transmission;
+  }
+  if (!pending) return std::nullopt;
+
+  CommandFrame frame;
+  switch (pending->stage) {
+    case Stage::Queued:
+      frame = encodeCommand(pending->command, pending->id);
+      pending->stage = Stage::Sent;
+      break;
+    case Stage::ArmQueued:
+    case Stage::CommitQueued:
+      if (!trackingFrame || otosSync != OtosSyncState::Tracking ||
+          nowMs - lastPoseMs > kOtosPoseTimeoutMs) {
+        interrupt(CommandOutcome::FrameUnavailable);
+        return std::nullopt;
+      }
+      if (pending->stage == Stage::ArmQueued) {
+        frame = armFrame(pending->id, pending->checkpoint, *trackingFrame);
+        pending->stage = Stage::ArmSent;
+      } else {
+        frame = encodeCommand(pending->command, pending->id, pending->ticket, pending->target);
+        pending->stage = Stage::CommitSent;
+        otosSync = OtosSyncState::AwaitingAcknowledgment;
+      }
+      break;
+    default:
+      return std::nullopt;
+  }
   pending->sentMs = nowMs;
-  writingId = pending->transmission.id;
-  return pending->transmission;
+  writingId = pending->id;
+  return Transmission{writingId, frame};
 }
 
 void CommandRequests::finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs) {
   expire(nowMs);
-  if (id == 0 || writingId != id) return;
-
-  writingId = 0;
+  if (id && writingId == id) writingId = 0;
   if (written == WriteResult::Disconnected) {
     disconnected(nowMs);
-  } else if (written == WriteResult::Failed && pending && pending->transmission.id == id) {
-    complete({pending->command == Command::ResetTracking ? CommandOutcome::UnknownOutcome :
-                                                         CommandOutcome::WriteFailed});
+  } else if (written == WriteResult::Failed && pending && pending->id == id &&
+             pending->stage != Stage::CommitQueued && pending->stage != Stage::AwaitingPose) {
+    interrupt(CommandOutcome::WriteFailed);
   }
 }
 
 void CommandRequests::acknowledge(const Packet& packet, std::uint64_t nowMs) {
   expire(nowMs);
-  if (packet.type != Packet::Type::Acknowledgment || !pending || !pending->sentMs ||
-      pending->transmission.id != packet.acknowledgmentId) return;
-  const Command command = pending->command;
-  if ((command == Command::Ping && packet.error) ||
-      (!packet.error && (command == Command::GetStatus) != packet.otosStatus.has_value())) return;
-  if (!packet.error) {
-    if (command == Command::ResetTracking) {
-      if (!packet.frame || !trackingFrame || packet.frame->session != trackingFrame->session ||
-          packet.frame->generation <= trackingFrame->generation ||
-          packet.frame->generation - trackingFrame->generation != 1) return;
-      if (otosSync == OtosSyncState::AwaitingAcknowledgment) {
-        resetFrame = packet.frame;
-        mutationAckMs = nowMs;
-      }
-    } else if (packet.frame) {
-      return;
-    }
-  }
+  if (packet.type != Packet::Type::Acknowledgment || !pending ||
+      pending->id != packet.acknowledgmentId) return;
+  using Phase = Packet::Phase;
+  const auto stage = pending->stage;
+  if ((stage == Stage::ArmSent && packet.phase != Phase::Arm) ||
+      (stage == Stage::CommitSent && packet.phase != Phase::Frame) ||
+      (stage == Stage::Sent && packet.phase != Phase::None) ||
+      (stage != Stage::ArmSent && stage != Stage::CommitSent && stage != Stage::Sent)) return;
 
-  const auto roundTripMs = static_cast<std::uint32_t>(nowMs - *pending->sentMs);
-  if (command == Command::Ping) lastAckMs = nowMs;
-  auto outcome = CommandOutcome::Acknowledged;
+  const auto roundTripMs = static_cast<std::uint32_t>(nowMs - pending->sentMs);
   if (packet.error) {
-    outcome = *packet.error == CommandError::HardwareFailure ? CommandOutcome::HardwareFailure :
+    if (pending->command == Command::Ping ||
+        (stage == Stage::CommitSent && packet.ticket != pending->ticket)) return;
+    const auto error = *packet.error;
+    if (commitStarted() && (error == CommandError::DuplicateRequest ||
+                            error == CommandError::HardwareFailure)) otosSync = OtosSyncState::Uncertain;
+    const auto outcome = error == CommandError::HardwareFailure ? CommandOutcome::HardwareFailure :
+                         commitStarted() && otosSync == OtosSyncState::Uncertain ? CommandOutcome::UnknownOutcome :
                                                                CommandOutcome::Rejected;
+    complete({outcome, roundTripMs, error});
+    return;
   }
-  complete({outcome, roundTripMs, packet.error, packet.otosStatus});
+  if (stage == Stage::ArmSent) {
+    if (packet.frame != trackingFrame || packet.ticket == 0) return;
+    pending->ticket = packet.ticket;
+    pending->stage = Stage::CommitQueued;
+    return;
+  }
+  if (stage == Stage::CommitSent) {
+    if (!packet.frame || !trackingFrame || packet.frame->session != trackingFrame->session ||
+        packet.frame->generation <= trackingFrame->generation ||
+        packet.frame->generation - trackingFrame->generation != 1) return;
+    pending->roundTripMs = roundTripMs;
+    pending->stage = Stage::AwaitingPose;
+    otosSync = OtosSyncState::AwaitingPose;
+    return;
+  }
+  if ((pending->command == Command::GetStatus) != packet.otosStatus.has_value()) return;
+  if (pending->command == Command::Ping) lastAckMs = nowMs;
+  complete({CommandOutcome::Acknowledged, roundTripMs, {}, packet.otosStatus});
 }
 
 void CommandRequests::disconnected(std::uint64_t nowMs) {
   expire(nowMs);
   lastAckMs.reset();
-  if (pending) {
-    const bool resetSent = pending->command == Command::ResetTracking && pending->sentMs;
-    complete({resetSent ? CommandOutcome::UnknownOutcome : CommandOutcome::Disconnected});
-  }
-  if (otosSync == OtosSyncState::AwaitingPose) otosSync = OtosSyncState::Uncertain;
+  interrupt(CommandOutcome::Disconnected);
+  revoke.reset();
 }
 
 CommandResult CommandRequests::result(RequestId id, std::uint64_t nowMs) {
   expire(nowMs);
   if (id == 0) return {};
-  if (pending && pending->transmission.id == id) {
-    return {CommandOutcome::Pending};
-  }
+  if (pending && pending->id == id) return {CommandOutcome::Pending, pending->roundTripMs};
   for (const auto& entry : completed) {
     if (entry.id == id) return entry.result;
   }
@@ -313,13 +387,15 @@ LinkStatus CommandRequests::status(std::uint64_t nowMs) {
 }
 
 void CommandRequests::expire(std::uint64_t nowMs) {
-  if (pending && nowMs - pending->queuedMs >= kResponseTimeoutMs) {
-    const bool resetSent = pending->command == Command::ResetTracking && pending->sentMs;
-    complete({resetSent ? CommandOutcome::UnknownOutcome : CommandOutcome::TimedOut});
+  if (pending && nowMs - pending->queuedMs >=
+                     (isMutation(pending->command) ? kMutationTimeoutMs : kResponseTimeoutMs)) {
+    interrupt(CommandOutcome::TimedOut);
   }
-  if (otosSync == OtosSyncState::AwaitingPose && nowMs - mutationAckMs > kOtosPoseTimeoutMs) {
-    otosSync = OtosSyncState::Uncertain;
-  }
+}
+
+void CommandRequests::timeOut(RequestId id, std::uint64_t nowMs) {
+  expire(nowMs);
+  if (pending && pending->id == id) interrupt(CommandOutcome::TimedOut);
 }
 
 OtosSyncState CommandRequests::syncState(std::uint64_t nowMs) {
@@ -328,61 +404,71 @@ OtosSyncState CommandRequests::syncState(std::uint64_t nowMs) {
 }
 
 PoseDisposition CommandRequests::receivePose(const Packet& packet, std::uint64_t nowMs) {
-  switch (syncState(nowMs)) {
-    case OtosSyncState::Tracking:
-      if (trackingFrame && !packet.frame) return PoseDisposition::Discard;
-      if ((trackingFrame && trackingFrame != packet.frame) || (legacyPoseSeen && packet.frame)) {
-        otosSync = OtosSyncState::Uncertain;
-        return PoseDisposition::Invalidate;
-      }
-      trackingFrame = packet.frame;
-      legacyPoseSeen = !packet.frame;
-      return PoseDisposition::Sample;
-    case OtosSyncState::AwaitingAcknowledgment:
-    case OtosSyncState::Uncertain: return PoseDisposition::Discard;
-    case OtosSyncState::AwaitingPose:
-      if (!packet.frame) return PoseDisposition::Discard;
-      if (packet.frame->session != resetFrame->session ||
-          packet.frame->generation > resetFrame->generation) {
-        otosSync = OtosSyncState::Uncertain;
-        return PoseDisposition::Invalidate;
-      }
-      if (packet.frame != resetFrame) return PoseDisposition::Discard;
-      if (std::hypot(packet.otos.xInches, packet.otos.yInches) > 0.25 ||
-          std::abs(packet.otos.headingDegrees) > 2.0) {
-        otosSync = OtosSyncState::Uncertain;
-        return PoseDisposition::Invalidate;
-      }
-      trackingFrame = resetFrame;
-      otosSync = OtosSyncState::Tracking;
-      return PoseDisposition::NewFrame;
+  expire(nowMs);
+  if (otosSync == OtosSyncState::Uncertain) return PoseDisposition::Discard;
+  if (!packet.frame) {
+    if (trackingFrame) return PoseDisposition::Discard;
+    legacyPoseSeen = true;
+    return PoseDisposition::Sample;
   }
-  return PoseDisposition::Discard;
+  const auto frame = *packet.frame;
+  if (trackingFrame && frame.session == trackingFrame->session &&
+      frame.generation < trackingFrame->generation) return PoseDisposition::Discard;
+
+  if (commitStarted() && trackingFrame && frame.session == trackingFrame->session) {
+    if (frame == *trackingFrame && packet.frameCause == trackingCause) return PoseDisposition::Discard;
+    if (frame.generation > trackingFrame->generation &&
+        frame.generation - trackingFrame->generation == 1 && packet.frameCause == pending->id) {
+      if (pending->stage != Stage::AwaitingPose) return PoseDisposition::Discard;
+      const auto& target = pending->target;
+      if (std::hypot(packet.otos.xInches - target.xInches, packet.otos.yInches - target.yInches) <= 0.25 &&
+          std::abs(std::remainder(packet.otos.headingDegrees - target.headingDegrees, 360.0)) <= 2.0) {
+        trackingFrame = frame;
+        trackingCause = packet.frameCause;
+        lastPoseMs = nowMs;
+        otosSync = OtosSyncState::Tracking;
+        complete({CommandOutcome::Acknowledged, pending->roundTripMs});
+        return PoseDisposition::NewFrame;
+      }
+      // A later matching sample may settle within the allowed measurement tolerance.
+      return PoseDisposition::Discard;
+    }
+  }
+
+  if ((trackingFrame && (frame != *trackingFrame || packet.frameCause != trackingCause)) ||
+      (!trackingFrame && (legacyPoseSeen || packet.frameCause != 0))) {
+    otosSync = OtosSyncState::Uncertain;
+    invalidateMutation(CommandOutcome::FrameUnavailable);
+    return PoseDisposition::Invalidate;
+  }
+  trackingFrame = frame;
+  lastPoseMs = nowMs;
+  return PoseDisposition::Sample;
 }
 
-void CommandRequests::robotEnabled(std::uint64_t nowMs) {
-  expire(nowMs);
-  if (pending && pending->command == Command::ResetTracking && !pending->sentMs) {
-    complete({CommandOutcome::RobotEnabled});
+void CommandRequests::invalidateMutation(CommandOutcome cause) {
+  if (pending && isMutation(pending->command)) interrupt(cause);
+}
+
+void CommandRequests::interrupt(CommandOutcome cause) {
+  if (!pending) return;
+  if (pending->ticket) {
+    revoke = Transmission{0, formatFrame("C,REVOKE,%lu,%s\n",
+                            static_cast<unsigned long>(pending->id),
+                            wireTicket(pending->ticket).data())};
   }
-  // An acknowledged change is finished on the Pi. Keep its new frame out of
-  // odometry if the first sample hasn't arrived before motion starts.
-  if (otosSync != OtosSyncState::Tracking) otosSync = OtosSyncState::Uncertain;
+  if (commitStarted()) {
+    otosSync = OtosSyncState::Uncertain;
+    cause = CommandOutcome::UnknownOutcome;
+  }
+  complete({cause, pending->roundTripMs});
 }
 
 void CommandRequests::complete(CommandResult result) {
-  if (pending->command == Command::ResetTracking && otosSync == OtosSyncState::AwaitingAcknowledgment) {
-    if (result.outcome == CommandOutcome::Acknowledged) {
-      otosSync = OtosSyncState::AwaitingPose;
-    } else if (!pending->sentMs || (result.outcome == CommandOutcome::Rejected &&
-                                   result.error != CommandError::DuplicateRequest)) {
-      otosSync = previousSync;
-    } else {
-      // The sensor might have changed frames before the reply or write failed.
-      otosSync = OtosSyncState::Uncertain;
-    }
+  if (otosSync == OtosSyncState::AwaitingAcknowledgment && result.outcome == CommandOutcome::Rejected) {
+    otosSync = OtosSyncState::Tracking;
   }
-  completed[nextCompletion] = {pending->transmission.id, result};
+  completed[nextCompletion] = {pending->id, result};
   nextCompletion = (nextCompletion + 1) % completed.size();
   pending.reset();
 

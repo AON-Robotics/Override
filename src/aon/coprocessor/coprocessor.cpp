@@ -13,7 +13,8 @@
 #include "aon/coprocessor/protocol.hpp"
 
 // The PROS macro checks GCC's file-scope spelling of __FUNCTION__.
-#ifndef __INTELLISENSE__
+// And avoid spawning the PROS banner in the coprocessor task, which is not the main task.
+#ifndef __INTELLISENSE__ //Intellisense doesn't like this macro, so we disable it for the IDE
 ENABLE_BANNER(false)
 #endif
 
@@ -77,6 +78,17 @@ void* otosContext = nullptr;
 std::optional<OtosMeasurement> latestOtos;
 std::uint64_t lastOtosMs = 0;
 bool autonomousTestActive = false;
+constexpr std::uint64_t kCheckpointDurationMs = 750;
+// Leave the Pi's full 180 ms permit window plus clock and scheduling margin.
+constexpr std::uint64_t kRequiredCheckpointTimeMs = 200;
+struct Checkpoint {
+  CheckpointId id;
+  StationaryCheck stationary;
+  pros::task_t owner;
+  std::uint64_t expiresMs;
+};
+CheckpointId lastCheckpoint = 0;
+std::optional<Checkpoint> checkpoint;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
@@ -85,19 +97,33 @@ std::optional<OtosMeasurement> freshOtosPose(std::uint64_t now) {
   return now - lastOtosMs <= kOtosPoseTimeoutMs ? latestOtos : std::nullopt;
 }
 
-bool autonomousActive() {
-  return autonomousTestActive ||
-         (pros::competition::is_autonomous() && !pros::competition::is_disabled());
+bool officialAutonomous() {
+  constexpr auto modeMask = COMPETITION_AUTONOMOUS | COMPETITION_DISABLED;
+  return !autonomousTestActive &&
+         (pros::competition::get_status() & modeMask) == COMPETITION_AUTONOMOUS;
 }
 
-// Called with stateMutex held. Observing enable also clears queued resets.
-ResetPermission updateResetPermission(std::uint64_t now) {
-  if (!pros::competition::is_disabled() || autonomousTestActive) {
-    requests.robotEnabled(now);
-    return ResetPermission::RobotEnabled;
+CommandOutcome eligibility(CheckpointId id) {
+  if (id == 0) {
+    return pros::competition::is_disabled() && !autonomousTestActive ?
+           CommandOutcome::Pending : CommandOutcome::RobotEnabled;
   }
-  // The Pi cannot independently hold the robot disabled across a sensor write.
-  return ResetPermission::InterlockUnavailable;
+  return checkpoint && checkpoint->id == id ? CommandOutcome::Pending :
+                                              CommandOutcome::CheckpointInvalid;
+}
+
+bool hasDispatchTime(CheckpointId id, std::uint64_t now) {
+  return id == 0 || (checkpoint && checkpoint->expiresMs >= now + kRequiredCheckpointTimeMs);
+}
+
+// Both workers check mode and checkpoint health, even when the GUI is closed.
+void updateEligibility(std::uint64_t now) {
+  if (checkpoint && (!officialAutonomous() || now >= checkpoint->expiresMs ||
+                     !checkpoint->stationary())) checkpoint.reset();
+  if (const auto id = requests.mutationCheckpoint()) {
+    const auto allowed = eligibility(*id);
+    if (allowed != CommandOutcome::Pending) requests.invalidateMutation(allowed);
+  }
 }
 
 // Serialize delivery and invalidation with queueing so an RX callback cannot
@@ -127,9 +153,10 @@ void receive(void*) {
 
     std::lock_guard<pros::Mutex> lock(stateMutex);
     const auto now = nowMs();
-    updateResetPermission(now);
+    updateEligibility(now);
     if (packet.type == Packet::Type::Acknowledgment) {
       requests.acknowledge(packet, now);
+      if (const auto task = transmitTask.load()) pros::c::task_notify(task);
       continue;
     }
 
@@ -149,11 +176,18 @@ void receive(void*) {
 
 void transmit(void*) {
   while (true) {
-    pros::c::task_notify_take(true, TIMEOUT_MAX);
+    pros::c::task_notify_take(true, 10);
     const auto transmission = [] {
       std::lock_guard<pros::Mutex> lock(stateMutex);
       const auto now = nowMs();
-      return requests.beginTransmission(now, updateResetPermission(now));
+      updateEligibility(now);
+      if (const auto id = requests.mutationCheckpoint();
+          id && requests.syncState(now) == OtosSyncState::Tracking && !hasDispatchTime(*id, now)) {
+        requests.invalidateMutation(CommandOutcome::CheckpointInvalid);
+      }
+      const auto transmission = requests.beginTransmission(now);
+      if (requests.syncState(now) != OtosSyncState::Tracking) invalidateOtos();
+      return transmission;
     }();
     if (!transmission) continue;
 
@@ -165,22 +199,25 @@ void transmit(void*) {
   }
 }
 
-CommandSubmission submit(Command command) {
+CommandSubmission submit(Command command, CheckpointId id = 0, const OtosMeasurement& pose = {}) {
   std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
   if (!lock) return {0, CommandOutcome::Busy};
-  const bool reset = command == Command::ResetTracking;
   const auto now = nowMs();
-  const auto permission = updateResetPermission(now);
-  if (reset && permission != ResetPermission::Allowed) return {0, resetDenial(permission)};
+  updateEligibility(now);
+  if (isMutation(command)) {
+    const auto allowed = eligibility(id);
+    if (allowed != CommandOutcome::Pending) return {0, allowed};
+    if (!hasDispatchTime(id, now) || (id && checkpoint->owner != pros::c::task_get_current())) {
+      return {0, CommandOutcome::CheckpointInvalid};
+    }
+    if (!otosHandler) return {0, CommandOutcome::Busy};
+  }
   const auto task = transmitTask.load();
   if (!task) return {0, CommandOutcome::Disconnected};
-  if (reset && !otosHandler) return {0, CommandOutcome::Busy};
-  const auto id = requests.queue(command, now, permission);
-  if (id == 0) return {0, CommandOutcome::Busy};
-  if (reset) invalidateOtos();
+  const auto submission = requests.queue(command, now, id, pose);
   lock.unlock();
-  pros::c::task_notify(task);
-  return {id, CommandOutcome::Pending};
+  if (submission.id) pros::c::task_notify(task);
+  return submission;
 }
 
 }  // namespace
@@ -204,23 +241,65 @@ bool start() {
 }
 
 RequestId sendCommand(Command command) {
-  return submit(command).id;
+  return command == Command::SetPose ? 0 : submit(command).id;
 }
 
-CommandSubmission resetTracking() { return submit(Command::ResetTracking); }
+CheckpointId beginStationaryCheckpoint(StationaryCheck stationary) {
+  std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
+  if (!lock || !stationary || !officialAutonomous()) return 0;
+  const auto now = nowMs();
+  updateEligibility(now);
+  if (checkpoint || requests.mutationCheckpoint() || lastCheckpoint == UINT32_MAX ||
+      !stationary()) return 0;
+  checkpoint = Checkpoint{++lastCheckpoint, stationary, pros::c::task_get_current(),
+                          now + kCheckpointDurationMs};
+  return lastCheckpoint;
+}
+
+bool endStationaryCheckpoint(CheckpointId id) {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  if (!checkpoint || checkpoint->id != id || checkpoint->owner != pros::c::task_get_current()) return false;
+  checkpoint.reset();
+  updateEligibility(nowMs());
+  if (const auto task = transmitTask.load()) pros::c::task_notify(task);
+  return true;
+}
+
+CommandSubmission resetTracking(CheckpointId id) { return submit(Command::ResetTracking, id); }
+CommandSubmission setPose(const OtosMeasurement& pose, CheckpointId id) {
+  return submit(Command::SetPose, id, pose);
+}
 CommandSubmission getStatus() { return submit(Command::GetStatus); }
+
+CommandResult waitForCommand(RequestId id, std::uint32_t timeoutMs) {
+  const auto start = nowMs();
+  while (true) {
+    {
+      std::lock_guard<pros::Mutex> lock(stateMutex);
+      const auto now = nowMs();
+      updateEligibility(now);
+      if (now - start >= timeoutMs) {
+        requests.timeOut(id, now);
+        if (const auto task = transmitTask.load()) pros::c::task_notify(task);
+      }
+      const auto result = requests.result(id, now);
+      if (result.outcome != CommandOutcome::Pending) return result;
+    }
+    pros::delay(5);
+  }
+}
 
 CommandResult commandResult(RequestId id) {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   const auto now = nowMs();
-  updateResetPermission(now);
+  updateEligibility(now);
   return requests.result(id, now);
 }
 
 LinkStatus linkStatus() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   const auto now = nowMs();
-  updateResetPermission(now);
+  updateEligibility(now);
   auto status = requests.status(now);
   status.txAvailable = transmitTask.load() != nullptr;
   status.otosPose = freshOtosPose(now);
@@ -239,15 +318,20 @@ OtosSyncState otosSyncState() {
 
 bool prepareForAutonomous() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  requests.robotEnabled(nowMs());
+  // A new official autonomous entry cannot inherit an earlier checkpoint.
+  checkpoint.reset();
+  if (const auto pending = requests.mutationCheckpoint()) {
+    requests.invalidateMutation(*pending ? CommandOutcome::CheckpointInvalid :
+                                           CommandOutcome::RobotEnabled);
+  }
   return !autonomousTestActive;
 }
 
 bool beginAutonomousTest() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  if (autonomousActive() || pros::competition::is_connected()) return false;
+  if (autonomousTestActive || officialAutonomous() || pros::competition::is_connected()) return false;
   autonomousTestActive = true;
-  requests.robotEnabled(nowMs());
+  updateEligibility(nowMs());
   return true;
 }
 
