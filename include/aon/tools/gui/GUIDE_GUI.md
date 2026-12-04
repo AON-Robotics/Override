@@ -41,10 +41,55 @@ Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 ```
 
 `aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
-testing mode. Both provide a read-only **PI LINK** screen with separate
-indicators for TX availability, a recent PING ACK, and OTOS freshness.
+testing mode. Both provide **PI LINK** with indicators for TX availability, a
+recent PING ACK, the last command result, OTOS health, and the current OTOS pose.
 The robot starts the coprocessor at boot, before the GUI task. If TX setup
 fails, opening or reopening **PI LINK** retries it.
+
+**GET STATUS** shows sensor readiness. With the robot disabled and stationary,
+**ZERO ODOMETRY** zeros physical OTOS and the Brain pose. Use the X, Y, and H
+controls with **SET POSE** to set them to a target, in inches forward, inches
+right, and clockwise degrees. The screen reports success after both the Pi
+completion reply and a verified pose. Keep the robot still until that result.
+See the shared wire contract and recovery steps in the
+[RaspberryPi serial protocol](https://github.com/AON-Robotics/RaspberryPi/blob/feat/otos-commands/docs/serial-protocol.md).
+
+Official autonomous routines can use the same service with PI LINK closed.
+Stop the drivetrain and verify it is stationary before opening a checkpoint.
+Supply a fast, thread-safe predicate with static lifetime and keep the
+drivetrain stopped through the request. The predicate runs in the coprocessor
+tasks. Avoid calls back into the coprocessor while evaluating it.
+
+```cpp
+using namespace aon::coprocessor;
+// isStationary reads the routine's drivetrain motion and settling inputs.
+const auto checkpoint = beginStationaryCheckpoint(isStationary);
+if (!checkpoint) return -1;
+
+const auto request = setPose({12.0, -5.0, 90.0}, checkpoint);
+// Use resetTracking(checkpoint) to set the physical origin instead.
+const auto result = request.id ? waitForCommand(request.id, 500) :
+                                 CommandResult{request.outcome};
+endStationaryCheckpoint(checkpoint);
+if (result.outcome != CommandOutcome::Acknowledged) return -1;
+// Verified physical pose and Brain odometry are ready for the next move.
+```
+
+Use `getStatus()` and `commandResult(id)` for nonblocking diagnostics.
+For a distance-sensor correction confined to Brain odometry, call
+`drivetrain.resetPose(x, y, heading)`. It rebases the local pose during
+ordinary OTOS streaming and leaves the sensor's physical frame as it was.
+
+Host tests from the Override root:
+
+```sh
+c++ -std=c++17 -Iinclude tests/coprocessor-otos.cpp \
+  src/aon/coprocessor/protocol.cpp -o /tmp/override-coprocessor-test
+/tmp/override-coprocessor-test
+c++ -std=c++20 -Iinclude -include tests/odometry-pros-stub.hpp \
+  tests/odometry-otos.cpp src/aon/odometry/odometry.cpp -o /tmp/override-odometry-test
+/tmp/override-odometry-test
+```
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|

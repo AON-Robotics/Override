@@ -91,7 +91,7 @@ class Drivetrain {
   int getPoseSource() { return odometry ? odometry->getPoseSource() : 0; }
   bool isImuFusing() { return odometry && odometry->isImuFusing(); }
 
-  /// @return The OTOS heading, or PROS_ERR_F if odometry is unavailable.
+  /// @return The OTOS heading, or PROS_ERR_F if odometry is unavailable or the OTOS frame is invalidated.
   double getOtosTheta() { return odometry ? odometry->getOtosDegrees() : PROS_ERR_F; }
 
   void resetPose(double x = 0.0, double y = 0.0, double theta = 0.0) {
