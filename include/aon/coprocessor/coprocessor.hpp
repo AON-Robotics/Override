@@ -17,6 +17,7 @@ enum class Command { Ping, ResetTracking, SetPose, GetStatus };
 enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
   Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
+  PoseAdopted, CheckpointEnded, PoseMismatch,
 };
 
 enum class CommandError {
@@ -89,6 +90,17 @@ CommandSubmission resetTracking();
 CommandSubmission setPose(const OtosMeasurement& pose);
 CommandSubmission getStatus();
 
+using StationaryCheck = bool (*)();
+
+/// Call from the active competition or GUI autonomous routine after stopping
+/// at a verified reference. The predicate must be fast and safe to call from
+/// USB tasks, and must not call back into the command service. Keep the robot
+/// stopped until the call returns. timeoutMs caps the whole request, including
+/// pose adoption. Only PoseAdopted confirms completion.
+CommandResult resetTrackingAtCheckpoint(StationaryCheck stillAtCheckpoint, std::uint32_t timeoutMs);
+CommandResult setPoseAtCheckpoint(const OtosMeasurement& pose, StationaryCheck stillAtCheckpoint,
+                                  std::uint32_t timeoutMs);
+
 /// Poll by ID without waiting for the peer. The eight most recent completions
 /// remain available; invalid, unissued, and evicted IDs return Unknown.
 CommandResult commandResult(RequestId id);
@@ -106,14 +118,15 @@ OtosSyncState otosSyncState();
 /// before motion starts. Quarantine any unfinished frame change so autonomous
 /// can use its fallback odometry. Returns false if a debug auton is already running.
 bool prepareForAutonomous();
+void endAutonomous();
 bool beginAutonomousTest();
 void endAutonomousTest();
 
 using OtosHandler = void (*)(void* context, const std::optional<OtosMeasurement>& pose,
-                             bool newFrame);
-/// A missing pose invalidates the consumer's sample. newFrame marks the first
-/// sample after a successful mutation. The callback must return promptly and
-/// must not call back into the coprocessor service. Its context must outlive it.
+                             const std::optional<OtosMeasurement>& newOrigin);
+/// A missing pose invalidates the sample. A new origin accompanies the first
+/// accepted post-mutation sample. The callback must apply it before returning,
+/// return promptly, and must not reenter the service. Its context must outlive it.
 void setOtosHandler(OtosHandler handler, void* context);
 
 }  // namespace aon::coprocessor

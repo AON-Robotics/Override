@@ -61,14 +61,18 @@ class CommandRequests {
   RequestId queue(Command command, std::uint64_t nowMs,
                   std::optional<OtosMeasurement> pose = std::nullopt);
   std::optional<Transmission> beginTransmission(std::uint64_t nowMs,
-                                                bool autonomousActive = false);
+                                                bool autonomousActive = false,
+                                                RequestId authorizedAutonRequest = 0);
   void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
   void acknowledge(const Packet& packet, std::uint64_t nowMs);
   void disconnected(std::uint64_t nowMs);
   CommandResult result(RequestId id, std::uint64_t nowMs);
   LinkStatus status(std::uint64_t nowMs);
   OtosSyncState syncState(std::uint64_t nowMs);
-  PoseDisposition receivePose(std::uint64_t nowMs);
+  PoseDisposition receivePose(const OtosMeasurement& pose, std::uint64_t nowMs,
+                              std::optional<OtosMeasurement>& newOrigin);
+  void poseAdopted();
+  void cancel(RequestId id, CommandOutcome outcome, std::uint64_t nowMs);
   // Returns false only while a dispatched mutation is awaiting its outcome.
   bool prepareForAutonomous(std::uint64_t nowMs);
 
@@ -78,6 +82,8 @@ class CommandRequests {
     Command command;
     std::uint64_t queuedMs;
     std::optional<std::uint64_t> sentMs;
+    OtosMeasurement target;
+    std::optional<std::uint64_t> ackMs;
   };
 
   struct CompletedRequest {
@@ -86,6 +92,7 @@ class CommandRequests {
   };
 
   void expire(std::uint64_t nowMs);
+  std::optional<std::uint32_t> mutationRoundTripMs() const;
   void complete(CommandResult result);
 
   RequestId lastId = 0;
@@ -96,7 +103,6 @@ class CommandRequests {
   std::optional<std::uint64_t> lastAckMs;
   OtosSyncState otosSync = OtosSyncState::Tracking;
   OtosSyncState previousSync = OtosSyncState::Tracking;
-  std::uint64_t mutationAckMs = 0;
   LinkStatus link;
 };
 

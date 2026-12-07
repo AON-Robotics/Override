@@ -55,14 +55,43 @@ target in 1-inch X/Y steps and 5-degree heading steps. X is forward, Y is right,
 and heading is clockwise. **RESET TRACKING** is at the bottom left and requests
 the OTOS origin at `(0, 0, 0)`.
 
-After a mutation, the matching ACK confirms execution. The next fresh OTOS pose
-sets the Brain's odometry frame. If the result is uncertain, the readout shows
-that OTOS is quarantined. Inspect **GET STATUS** and, once the sensor is ready,
-explicitly reset tracking or set a known pose to restore the OTOS frame.
-At autonomous entry, the Brain cancels unsent OTOS mutations. A dispatched
-mutation gets the remainder of its 250 ms reply window before motion starts.
-If the frame remains uncertain, autonomous starts with OTOS quarantined and
-uses the Brain's available odometry sources.
+Both competition autonomous and the GUI Auton Runner block PI LINK pose
+changes. **GET STATUS** remains a read-only command. At autonomous entry the
+Brain cancels unsent manual pose changes and gives any dispatched mutation its
+remaining reply and pose deadlines. Fallback odometry can still run if that
+frame remains quarantined.
+
+An autonomous routine can explicitly call `resetTrackingAtCheckpoint` or
+`setPoseAtCheckpoint` after stopping at a verified reference. The supplied
+predicate must stay true only while this checkpoint is valid. It must be fast,
+safe to call from the coprocessor tasks, and avoid reentering the command service.
+The service rechecks the active mode and predicate at dispatch and while waiting.
+
+```cpp
+// The routine has stopped and verified its reference. This predicate checks
+// that it is still stationary at that same reference.
+using namespace aon::coprocessor;
+const auto result = setPoseAtCheckpoint({24.0, 12.0, 90.0}, stillAtReference, 500);
+// For the origin, use resetTrackingAtCheckpoint(stillAtReference, 500).
+if (result.outcome != CommandOutcome::PoseAdopted) return -1;
+// Resume this routine's motion here.
+```
+
+For a mutation, `PoseAdopted` means the Brain saw the matching ACK and adopted
+the next parsed OTOS pose. The pose must be within 0.25 inches and 2 degrees of
+the requested target. The Brain reports the exact target as its new origin,
+using the received sample for subsequent relative updates. An ACK without a
+pose leaves the result pending. A timeout, disconnect, uncertain write, or
+mismatching pose quarantines the OTOS frame. The routine must abort on a result
+other than `PoseAdopted`. The service never automatically retries. Use
+`drivetrain.resetPose()` for a Brain-only pose change.
+
+RaspberryPi PR #8 sends untagged `O,x,y,heading` samples. The Brain checks
+order and target proximity, but these packets cannot prove frame identity
+across an undetected Pi restart. The checkpoint guard applies before Brain
+dispatch. Once dispatched, a write may still take effect after the Brain
+times out or the checkpoint ends. Keep the robot stationary and inspect
+**GET STATUS** before explicitly re-establishing a known pose after a failure.
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|

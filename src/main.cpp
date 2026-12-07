@@ -23,6 +23,7 @@ void autonomous() {
   aon::Configure(false); // Set drivetrain to hold for auton
   // TODO: add presetFunction
   aon::autonomousReader->ExecuteFunction("autonomous");
+  aon::coprocessor::endAutonomous();
   pros::delay(10);
 }
 

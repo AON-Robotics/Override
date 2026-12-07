@@ -172,10 +172,10 @@ void Odometry::invalidateOtos() {
   pose_mutex.give();
 }
 
-void Odometry::acceptPose(const Pose& raw, bool newFrame) {
+void Odometry::acceptPose(const Pose& raw, const std::optional<Pose>& newOrigin) {
   pose_mutex.take(TIMEOUT_MAX);
   Pose continuous = raw;
-  if (!newFrame && hasRawPose) {
+  if (!newOrigin && hasRawPose) {
     continuous.theta += 360.0 * std::round((rawPose.theta - raw.theta) / 360.0);
   }
   rawPose = continuous;
@@ -183,8 +183,8 @@ void Odometry::acceptPose(const Pose& raw, bool newFrame) {
   sparkConsumed = false;
   lastPacketMs = pros::millis();
   hasPacket = true;
-  if (newFrame) {
-    resetEstimate(raw);
+  if (newOrigin) {
+    resetEstimate(*newOrigin);
     lastEstimateMs = lastPacketMs;
     poseSource = 3;
   } else if (originPending) {
@@ -202,11 +202,14 @@ void Odometry::initialize() {
 #endif
   coprocessor::setOtosHandler(
       [](void* context, const std::optional<coprocessor::OtosMeasurement>& measurement,
-         bool newFrame) {
+         const std::optional<coprocessor::OtosMeasurement>& newOrigin) {
         auto& odometry = *static_cast<Odometry*>(context);
         if (measurement) {
+          std::optional<Pose> origin;
+          if (newOrigin) origin.emplace(newOrigin->xInches, newOrigin->yInches,
+                                        newOrigin->headingDegrees);
           odometry.acceptPose(Pose(measurement->xInches, measurement->yInches,
-                                   measurement->headingDegrees), newFrame);
+                                   measurement->headingDegrees), origin);
         } else {
           odometry.invalidateOtos();
         }

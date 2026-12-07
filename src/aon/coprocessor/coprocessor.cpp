@@ -77,6 +77,15 @@ void* otosContext = nullptr;
 std::optional<OtosMeasurement> latestOtos;
 std::uint64_t lastOtosMs = 0;
 bool autonomousTestActive = false;
+pros::task_t autonomousOwner = nullptr;
+
+struct AutonRequest {
+  RequestId id;
+  StationaryCheck stillAtCheckpoint;
+  std::uint64_t deadlineMs;
+  std::uint8_t competitionMode;
+};
+std::optional<AutonRequest> autonRequest;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
@@ -85,9 +94,47 @@ std::optional<OtosMeasurement> freshOtosPose(std::uint64_t now) {
   return now - lastOtosMs <= kOtosPoseTimeoutMs ? latestOtos : std::nullopt;
 }
 
+std::uint8_t competitionMode() {
+  return pros::competition::get_status() &
+         (COMPETITION_AUTONOMOUS | COMPETITION_DISABLED | COMPETITION_CONNECTED);
+}
+
+bool competitionAutonomous(std::uint8_t mode) {
+  return (mode & (COMPETITION_AUTONOMOUS | COMPETITION_DISABLED)) == COMPETITION_AUTONOMOUS;
+}
+
 bool autonomousActive() {
-  return autonomousTestActive ||
-         (pros::competition::is_autonomous() && !pros::competition::is_disabled());
+  return autonomousTestActive || competitionAutonomous(competitionMode());
+}
+
+// Called with stateMutex held. The live mode must still match the one at
+// submission, including when a GUI test is interrupted by competition mode.
+bool checkpointModeActive(std::uint8_t mode) {
+  if (!autonomousOwner || mode != competitionMode()) return false;
+  return autonomousTestActive ? !competitionAutonomous(mode) : competitionAutonomous(mode);
+}
+
+void endCheckpoint(CommandOutcome outcome = CommandOutcome::CheckpointEnded) {
+  if (!autonRequest) return;
+  requests.cancel(autonRequest->id, outcome, nowMs());
+  autonRequest.reset();
+}
+
+void updateCheckpoint(std::uint64_t now) {
+  if (!autonRequest) return;
+  const auto& request = *autonRequest;
+  if (requests.result(request.id, now).outcome != CommandOutcome::Pending) {
+    autonRequest.reset();
+    return;
+  }
+  if (now >= request.deadlineMs) {
+    endCheckpoint(CommandOutcome::TimedOut);
+  } else if (!checkpointModeActive(request.competitionMode) || !request.stillAtCheckpoint() ||
+             !checkpointModeActive(request.competitionMode)) {
+    endCheckpoint();
+  } else if (nowMs() >= request.deadlineMs) {
+    endCheckpoint(CommandOutcome::TimedOut);
+  }
 }
 
 // Serialize delivery and invalidation with queueing so an RX callback cannot
@@ -95,7 +142,25 @@ bool autonomousActive() {
 void invalidateOtos() {
   if (!latestOtos) return;
   latestOtos.reset();
-  if (otosHandler) otosHandler(otosContext, std::nullopt, false);
+  if (otosHandler) otosHandler(otosContext, std::nullopt, std::nullopt);
+}
+
+void receivePacket(const Packet& packet) {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  updateCheckpoint(nowMs());
+  const auto now = nowMs();
+  if (packet.type == Packet::Type::Acknowledgment) {
+    requests.acknowledge(packet, now);
+    return;
+  }
+
+  std::optional<OtosMeasurement> newOrigin;
+  const auto disposition = requests.receivePose(packet.otos, now, newOrigin);
+  if (disposition == PoseDisposition::Discard || (newOrigin && !otosHandler)) return;
+  latestOtos = packet.otos;
+  lastOtosMs = now;
+  if (otosHandler) otosHandler(otosContext, latestOtos, newOrigin);
+  if (disposition == PoseDisposition::NewFrame) requests.poseAdopted();
 }
 
 void receive(void*) {
@@ -108,37 +173,31 @@ void receive(void*) {
       {
         std::lock_guard<pros::Mutex> lock(stateMutex);
         requests.disconnected(nowMs());
+        autonRequest.reset();
         invalidateOtos();
       }
       pros::delay(10);
       continue;
     }
-    if (!reader.feed(*byte, packet)) continue;
-
-    std::lock_guard<pros::Mutex> lock(stateMutex);
-    const auto now = nowMs();
-    if (packet.type == Packet::Type::Acknowledgment) {
-      requests.acknowledge(packet, now);
-      continue;
-    }
-
-    const auto disposition = requests.receivePose(now);
-    if (disposition == PoseDisposition::Discard) continue;
-    latestOtos = packet.otos;
-    lastOtosMs = now;
-    if (otosHandler) {
-      otosHandler(otosContext, latestOtos, disposition == PoseDisposition::NewFrame);
-    }
+    if (reader.feed(*byte, packet)) receivePacket(packet);
   }
+}
+
+std::optional<Transmission> nextTransmission() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  updateCheckpoint(nowMs());
+  const auto mode = competitionMode();
+  if (autonRequest && autonRequest->competitionMode != mode) endCheckpoint();
+  // Mark dispatch while the checkpoint is still held. The unlocked USB write
+  // can block and the legacy wire protocol provides no cancellation.
+  return requests.beginTransmission(nowMs(), autonomousTestActive || competitionAutonomous(mode),
+                                    autonRequest ? autonRequest->id : 0);
 }
 
 void transmit(void*) {
   while (true) {
     pros::c::task_notify_take(true, TIMEOUT_MAX);
-    const auto transmission = [] {
-      std::lock_guard<pros::Mutex> lock(stateMutex);
-      return requests.beginTransmission(nowMs(), autonomousActive());
-    }();
+    const auto transmission = nextTransmission();
     if (!transmission) continue;
 
     // ACKs, deadlines, and OTOS routing remain available while USB is blocked.
@@ -149,7 +208,8 @@ void transmit(void*) {
   }
 }
 
-CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt) {
+CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt,
+                         StationaryCheck stationary = nullptr, std::uint32_t timeoutMs = 0) {
   if (command == Command::SetPose && (!pose || !validSetPose(*pose))) {
     return {0, CommandOutcome::InvalidArguments};
   }
@@ -158,14 +218,41 @@ CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = 
   std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
   if (!lock) return {0, CommandOutcome::Busy};
   const bool mutation = changesCoordinates(command);
-  if (mutation && autonomousActive()) return {0, CommandOutcome::AutonomousActive};
+  const auto mode = competitionMode();
+  if (stationary) {
+    if (autonomousOwner != pros::c::task_get_current() || !checkpointModeActive(mode) ||
+        !stationary() || !checkpointModeActive(mode)) return {0, CommandOutcome::CheckpointEnded};
+  } else if (mutation && (autonomousTestActive || competitionAutonomous(mode))) {
+    return {0, CommandOutcome::AutonomousActive};
+  }
   if (mutation && !otosHandler) return {0, CommandOutcome::Busy};
-  const auto id = requests.queue(command, nowMs(), pose);
+  const auto now = nowMs();
+  const auto id = requests.queue(command, now, pose);
   if (id == 0) return {0, CommandOutcome::Busy};
+  if (stationary) autonRequest = AutonRequest{id, stationary, now + timeoutMs, mode};
   if (mutation) invalidateOtos();
   lock.unlock();
   pros::c::task_notify(task);
   return {id, CommandOutcome::Pending};
+}
+
+CommandResult runAtCheckpoint(Command command, std::optional<OtosMeasurement> pose,
+                              StationaryCheck stationary, std::uint32_t timeoutMs) {
+  if (!stationary) return {CommandOutcome::InvalidArguments};
+  if (!timeoutMs) return {CommandOutcome::TimedOut};
+  const auto submission = submit(command, pose, stationary, timeoutMs);
+  if (!submission.id) return {submission.outcome};
+
+  while (true) {
+    {
+      std::lock_guard<pros::Mutex> lock(stateMutex);
+      const auto now = nowMs();
+      updateCheckpoint(now);
+      const auto result = requests.result(submission.id, now);
+      if (result.outcome != CommandOutcome::Pending) return result;
+    }
+    pros::delay(5);
+  }
 }
 
 void waitForOtosMutation() {
@@ -207,6 +294,15 @@ CommandSubmission resetTracking() { return submit(Command::ResetTracking); }
 CommandSubmission setPose(const OtosMeasurement& pose) { return submit(Command::SetPose, pose); }
 CommandSubmission getStatus() { return submit(Command::GetStatus); }
 
+CommandResult resetTrackingAtCheckpoint(StationaryCheck stationary, std::uint32_t timeoutMs) {
+  return runAtCheckpoint(Command::ResetTracking, std::nullopt, stationary, timeoutMs);
+}
+
+CommandResult setPoseAtCheckpoint(const OtosMeasurement& pose, StationaryCheck stationary,
+                                  std::uint32_t timeoutMs) {
+  return runAtCheckpoint(Command::SetPose, pose, stationary, timeoutMs);
+}
+
 CommandResult commandResult(RequestId id) {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   return requests.result(id, nowMs());
@@ -235,16 +331,27 @@ bool prepareForAutonomous() {
   {
     std::lock_guard<pros::Mutex> lock(stateMutex);
     if (autonomousTestActive) return false;
+    endCheckpoint();
+    autonomousOwner = pros::c::task_get_current();
   }
   waitForOtosMutation();
   return true;
+}
+
+void endAutonomous() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  if (autonomousTestActive || autonomousOwner != pros::c::task_get_current()) return;
+  endCheckpoint();
+  autonomousOwner = nullptr;
 }
 
 bool beginAutonomousTest() {
   {
     std::lock_guard<pros::Mutex> lock(stateMutex);
     if (autonomousActive()) return false;
+    endCheckpoint();
     autonomousTestActive = true;
+    autonomousOwner = pros::c::task_get_current();
   }
   waitForOtosMutation();
   return true;
@@ -252,7 +359,9 @@ bool beginAutonomousTest() {
 
 void endAutonomousTest() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
+  endCheckpoint();
   autonomousTestActive = false;
+  autonomousOwner = nullptr;
 }
 
 void setOtosHandler(OtosHandler handler, void* context) {

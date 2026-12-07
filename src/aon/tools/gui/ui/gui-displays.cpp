@@ -67,7 +67,7 @@ const char* resultText(const coprocessor::CommandResult& result) {
   if (result.error) return coprocessor::name(*result.error);
   switch (result.outcome) {
     case CommandOutcome::Unknown: return "RESULT UNAVAILABLE";
-    case CommandOutcome::Pending: return "WAITING FOR ACK";
+    case CommandOutcome::Pending: return result.roundTripMs ? "ACK OK / VERIFYING POSE" : "WAITING FOR ACK";
     case CommandOutcome::Acknowledged: return "ACK OK";
     case CommandOutcome::TimedOut: return "ACK TIMEOUT";
     case CommandOutcome::WriteFailed: return "USB WRITE FAILED";
@@ -77,6 +77,9 @@ const char* resultText(const coprocessor::CommandResult& result) {
     case CommandOutcome::Busy: return "BUSY";
     case CommandOutcome::InvalidArguments: return "INVALID_ARGUMENTS";
     case CommandOutcome::AutonomousActive: return "AUTONOMOUS ACTIVE";
+    case CommandOutcome::PoseAdopted: return "POSE SYNCED";
+    case CommandOutcome::CheckpointEnded: return "CHECKPOINT ENDED";
+    case CommandOutcome::PoseMismatch: return "POSE MISMATCH";
   }
   return "RESULT UNAVAILABLE";
 }

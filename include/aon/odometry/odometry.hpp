@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include "../constants.hpp"
 #include "../../api.h"
 #if GYRO_ENABLED
@@ -88,7 +89,7 @@ namespace aon {
 
         void resetEstimate(const Pose& pose);
         void invalidateOtos();
-        void acceptPose(const Pose& raw, bool newFrame);
+        void acceptPose(const Pose& raw, const std::optional<Pose>& newOrigin);
 
     public: 
         Odometry(short left, short right, short back, short gps, short gyro);
