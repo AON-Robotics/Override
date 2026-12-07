@@ -103,15 +103,6 @@ class PurePursuit {
   double linearDeadband;  ///< Positive endpoint/progress tolerance in inches; robot tuning is caller-owned.
   double angularDeadband;  ///< Positive legacy-turn/acquisition tolerance in degrees.
 
-  // Legacy input validation retains its separate 250 ms dt envelope.
-  bool validControlInput(const Pose& target, const Pose& current, double dt) const {
-    return finitePose(target) && finitePose(current) && std::isfinite(dt) &&
-        dt > 0 && dt <= 0.25 && linearProfile.isValid() && angularProfile.isValid() &&
-        std::isfinite(linearDeadband) && linearDeadband > 0 &&
-        std::isfinite(angularDeadband) && angularDeadband > 0 &&
-        std::isfinite(DRIVE_WIDTH) && DRIVE_WIDTH > 0 &&
-        std::isfinite(math::linearSpeed(1)) && math::linearSpeed(1) > 0;
-  }
 
  public:
   /// @brief Copy profiles (zero final velocity); distances are inches, speeds motor RPM.
@@ -128,12 +119,12 @@ class PurePursuit {
     this->angularDeadband = angularDeadband;
   }
 
-  /// @brief Legacy single-target translation/heading command, left/right motor RPM.
-  /// @param dt Positive preceding seconds, <=0.25; poses use inches/clockwise degrees.
-  /// @note Zero inside linearDeadband does not declare path SUCCESS.
+  /// @brief Calculates the action from the `current` `Pose` to the `target` `Pose`
+  /// @param target The `Pose` we want the robot to get to
+  /// @param current  The `Pose` the robot is currently at
+  /// @return A pair of \b RPM commands for the left and right sides of the drivetrain
   std::pair<double, double> go(Pose target, Pose current, double dt = 0.02) {
     // Basic Pure Pursuit-style controller (simplified for single target)
-    if (!validControlInput(target,current,dt)) return fail(Status::CONTROL_FAILURE);
 
     // Extract positions
     double dx = target.x - current.x;
@@ -141,16 +132,17 @@ class PurePursuit {
 
     // linearError to target
     double linearError = std::hypot(dx, dy);
-    if (!std::isfinite(linearError)) return fail(Status::CONTROL_FAILURE);
 
     // Desired heading
     double targetAngle = std::atan2(dy, dx) * 180 / M_PI;
 
-    // Current heading in degrees, reduced before computing the error.
-    double currentHeading = std::remainder(current.theta,360.0);
+    // Current heading (convert to radians)
+    double currentHeading = current.theta;
 
     // Heading angularError (normalize to [-180, 180])
-    double angularError = std::remainder(targetAngle - currentHeading,360.0);
+    double angularError = targetAngle - currentHeading;
+    while (angularError > 180) angularError -= 360;
+    while (angularError < -180) angularError += 360;
 
     double linearSign = (linearError == 0) ? 0 : (linearError / std::abs(linearError));
     double angularSign = (angularError == 0) ? 0 : (angularError / std::abs(angularError));
@@ -184,21 +176,22 @@ class PurePursuit {
     return {left, right};
   }
 
-  /// @brief Legacy stationary turn toward target.theta, left/right motor RPM.
-  /// @param dt Positive preceding seconds, <=0.25; heading error uses degrees.
-  /// @note Does not perform path final alignment or declare translation settlement.
+  /// @brief Calculates the action from the `current` `Pose` to the `target` `Pose` to align heading
+  /// @param target The `Pose` we want the robot to get to
+  /// @param current  The `Pose` the robot is currently at
+  /// @return A pair of \b RPM commands for the left and right sides of the drivetrain
   std::pair<double, double> turn(Pose target, Pose current, double dt = 0.02) {
-    if (!validControlInput(target,current,dt)) return fail(Status::CONTROL_FAILURE);
     // TODO: determine if this is necessary
     // Current heading
-    double currentHeading = std::remainder(current.theta,360.0);
+    double currentHeading = current.theta;
 
     // Desired final heading
-    double targetHeading = std::remainder(target.theta,360.0);
+    double targetHeading = target.theta;
 
-    // Reduce each finite heading before subtraction, avoiding overflow and loops.
-    // The resulting angular error is in degrees, in [-180, 180].
-    double angularError = std::remainder(targetHeading - currentHeading,360.0);
+    // Compute angular error (normalize to [-pi, pi])
+    double angularError = targetHeading - currentHeading;
+    while (angularError > 180) angularError -= 360;
+    while (angularError < -180) angularError += 360;
 
     double sign = (angularError == 0) ? 0 : (angularError / abs(angularError));
 
