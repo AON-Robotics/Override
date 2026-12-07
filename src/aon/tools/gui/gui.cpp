@@ -147,14 +147,8 @@ void Gui::selectAutonByList(Alliance alliance, int index1Based) {
   selectedAuton = choice;
   selectedAutonName = choice.name;
 
-  autonomousReader->AddFunction("autonomous", [routine = choice.routine] {
-    if (!coprocessor::prepareForAutonomous()) {
-      pros::screen::set_pen(pros::Color::red);
-      pros::screen::print(pros::E_TEXT_MEDIUM, 10, 4, "Auton blocked: debug test active");
-      return -1;
-    }
-    return routine();
-  });
+  // Register the selected autonomous routine to the autonomousReader
+  autonomousReader->AddFunction("autonomous", choice.routine);
 
   if (currentScreen == MainMenu) {
     displayMainMenu();

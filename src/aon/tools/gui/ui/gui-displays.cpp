@@ -14,7 +14,7 @@ constexpr std::uint32_t kPiPingIntervalMs = 1000;
 constexpr std::uint32_t kPiLinkRefreshMs = 100;
 constexpr int kPiPoseControlsTop = 150;
 
-const ui::Button kResetTracking{10, 195, 157, 231, "ZERO ODOMETRY", pros::Color::blue};
+const ui::Button kResetTracking{10, 195, 157, 231, "RESET TRACKING", pros::Color::blue};
 const ui::Button kSetPose{166, 195, 313, 231, "SET POSE", pros::Color::blue};
 const ui::Button kGetStatus{322, 195, 469, 231, "GET STATUS", pros::Color::blue};
 
@@ -54,14 +54,21 @@ void drawPiMutationButtons(bool enabled) {
   }
 }
 
+bool canTestPiMutation() {
+  // The bench controls require a disabled robot or a standalone setup where
+  // driver control cannot move it. The service also guards the debug runner.
+  return pros::competition::is_disabled() ||
+         (!pros::competition::is_connected() &&
+          (TESTING_AUTONOMOUS || pros::Controller(pros::E_CONTROLLER_MASTER).is_connected() == 0));
+}
+
 const char* resultText(const coprocessor::CommandResult& result) {
   using coprocessor::CommandOutcome;
-  if (result.outcome == CommandOutcome::UnknownOutcome) return "OUTCOME UNKNOWN";
   if (result.error) return coprocessor::name(*result.error);
   switch (result.outcome) {
     case CommandOutcome::Unknown: return "RESULT UNAVAILABLE";
-    case CommandOutcome::Pending: return result.roundTripMs ? "ACK OK / VERIFYING POSE" : "WAITING FOR ACK";
-    case CommandOutcome::Acknowledged: return "SUCCESS";
+    case CommandOutcome::Pending: return "WAITING FOR ACK";
+    case CommandOutcome::Acknowledged: return "ACK OK";
     case CommandOutcome::TimedOut: return "ACK TIMEOUT";
     case CommandOutcome::WriteFailed: return "USB WRITE FAILED";
     case CommandOutcome::Disconnected: return "DISCONNECTED";
@@ -69,10 +76,7 @@ const char* resultText(const coprocessor::CommandResult& result) {
     case CommandOutcome::HardwareFailure: return "HARDWARE_FAILURE";
     case CommandOutcome::Busy: return "BUSY";
     case CommandOutcome::InvalidArguments: return "INVALID_ARGUMENTS";
-    case CommandOutcome::RobotEnabled: return "ROBOT ENABLED";
-    case CommandOutcome::CheckpointInvalid: return "CHECKPOINT INVALID";
-    case CommandOutcome::FrameUnavailable: return "OTOS FRAME UNAVAILABLE";
-    case CommandOutcome::UnknownOutcome: return "OUTCOME UNKNOWN";
+    case CommandOutcome::AutonomousActive: return "AUTONOMOUS ACTIVE";
   }
   return "RESULT UNAVAILABLE";
 }
@@ -83,7 +87,7 @@ const char* poseUnavailable(coprocessor::OtosSyncState state) {
     case OtosSyncState::Tracking: return "OTOS pose unavailable";
     case OtosSyncState::AwaitingAcknowledgment: return "OTOS paused: waiting for ACK";
     case OtosSyncState::AwaitingPose: return "ACK OK: waiting for fresh OTOS pose";
-    case OtosSyncState::Uncertain: return "OTOS frame uncertain: see serial protocol guide";
+    case OtosSyncState::Uncertain: return "OTOS frame uncertain: inspect status and re-set pose";
   }
   return "OTOS pose unavailable";
 }
@@ -129,7 +133,7 @@ void Gui::openPiLink() {
     control.plus.draw(pros::E_TEXT_SMALL);
     control.drawValue(piTargetPose);
   }
-  piMutationControlsEnabled = pros::competition::is_disabled();
+  piMutationControlsEnabled = canTestPiMutation();
   drawPiMutationButtons(piMutationControlsEnabled);
   kGetStatus.draw(pros::E_TEXT_SMALL);
 
@@ -170,7 +174,8 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
   } else {
     const bool reset = kResetTracking.isHit(x, y);
     if (!reset && !kSetPose.isHit(x, y)) return;
-    piRequestName = reset ? "ZERO ODOMETRY" : "SET POSE";
+    if (!canTestPiMutation()) return;  // The screen explains how to enable the bench controls.
+    piRequestName = reset ? "RESET_TRACKING" : "SET_POSE";
     submission = reset ? resetTracking() : setPose(piTargetPose);
   }
   piRequestId = submission.id;
@@ -196,7 +201,7 @@ void Gui::updatePiLink() {
     lastPiPingMs = nowMs;
   }
 
-  const bool canMutate = pros::competition::is_disabled();
+  const bool canMutate = canTestPiMutation();
   if (canMutate != piMutationControlsEnabled) {
     piMutationControlsEnabled = canMutate;
     drawPiMutationButtons(canMutate);
@@ -238,8 +243,8 @@ void Gui::updatePiLink() {
     pros::screen::print(pros::E_TEXT_SMALL, 10, 112, "%s", poseUnavailable(status.otosSync));
   }
   pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
-                      "Keep robot still and disabled (target in, deg)" :
-                      "Disable the robot to change OTOS pose");
+                      "Keep robot still. Set pose target (in, deg)" :
+                      "Disable robot or unplug controller for bench test");
 }
 
 void Gui::displayAutonMenu() {

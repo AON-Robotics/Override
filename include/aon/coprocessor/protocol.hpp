@@ -8,16 +8,6 @@
 
 namespace aon::coprocessor {
 
-struct FrameStamp {
-  std::uint64_t session;
-  std::uint32_t generation;
-
-  bool operator==(const FrameStamp& other) const {
-    return session == other.session && generation == other.generation;
-  }
-  bool operator!=(const FrameStamp& other) const { return !(*this == other); }
-};
-
 struct Packet {
   enum class Type { None, Acknowledgment, Otos };
   Type type = Type::None;
@@ -25,11 +15,6 @@ struct Packet {
   std::optional<CommandError> error;
   std::optional<OtosStatus> otosStatus;
   OtosMeasurement otos{};
-  std::optional<FrameStamp> frame = std::nullopt;
-  enum class Phase { None, Arm, Frame };
-  Phase phase = Phase::None;
-  std::uint64_t ticket = 0;
-  RequestId frameCause = 0;
 };
 
 class PacketReader {
@@ -57,48 +42,42 @@ struct CommandFrame {
 
 constexpr std::uint64_t kOtosPoseTimeoutMs = 300;
 
-bool isMutation(Command command);
-bool validTarget(const OtosMeasurement& pose);
-CommandFrame encodeCommand(Command command, RequestId id, std::uint64_t ticket = 0,
-                           const OtosMeasurement& pose = {});
+bool validSetPose(const OtosMeasurement& pose);
+bool changesCoordinates(Command command);
+CommandFrame encodeCommand(Command command, RequestId id,
+                           std::optional<OtosMeasurement> pose = std::nullopt);
 
 struct Transmission {
-  RequestId id;  // Zero for revocation, which has no completion.
+  RequestId id;
   CommandFrame frame;
 };
 
 enum class WriteResult { Written, Failed, Disconnected };
-enum class PoseDisposition { Discard, Invalidate, Sample, NewFrame };
+enum class PoseDisposition { Discard, Sample, NewFrame };
 
 // Owned by the coprocessor service. The caller serializes access.
 class CommandRequests {
  public:
-  CommandSubmission queue(Command command, std::uint64_t nowMs, CheckpointId checkpoint = 0,
-                          const OtosMeasurement& pose = {});
-  std::optional<CheckpointId> mutationCheckpoint() const;
-  std::optional<Transmission> beginTransmission(std::uint64_t nowMs);
+  RequestId queue(Command command, std::uint64_t nowMs,
+                  std::optional<OtosMeasurement> pose = std::nullopt);
+  std::optional<Transmission> beginTransmission(std::uint64_t nowMs,
+                                                bool autonomousActive = false);
   void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
   void acknowledge(const Packet& packet, std::uint64_t nowMs);
   void disconnected(std::uint64_t nowMs);
   CommandResult result(RequestId id, std::uint64_t nowMs);
   LinkStatus status(std::uint64_t nowMs);
   OtosSyncState syncState(std::uint64_t nowMs);
-  PoseDisposition receivePose(const Packet& packet, std::uint64_t nowMs);
-  void invalidateMutation(CommandOutcome cause);
-  void timeOut(RequestId id, std::uint64_t nowMs);
+  PoseDisposition receivePose(std::uint64_t nowMs);
+  // Returns false only while a dispatched mutation is awaiting its outcome.
+  bool prepareForAutonomous(std::uint64_t nowMs);
 
  private:
-  enum class Stage { Queued, Sent, ArmQueued, ArmSent, CommitQueued, CommitSent, AwaitingPose };
   struct PendingRequest {
-    RequestId id;
+    Transmission transmission;
     Command command;
     std::uint64_t queuedMs;
-    Stage stage;
-    CheckpointId checkpoint;
-    OtosMeasurement target;
-    std::uint64_t sentMs = 0;
-    std::uint64_t ticket = 0;
-    std::optional<std::uint32_t> roundTripMs = std::nullopt;
+    std::optional<std::uint64_t> sentMs;
   };
 
   struct CompletedRequest {
@@ -106,23 +85,18 @@ class CommandRequests {
     CommandResult result;
   };
 
-  bool commitStarted() const;
   void expire(std::uint64_t nowMs);
-  void interrupt(CommandOutcome cause);
   void complete(CommandResult result);
 
   RequestId lastId = 0;
   RequestId writingId = 0;
   std::optional<PendingRequest> pending;
-  std::optional<Transmission> revoke;
   std::array<CompletedRequest, 8> completed{};
   std::size_t nextCompletion = 0;
   std::optional<std::uint64_t> lastAckMs;
   OtosSyncState otosSync = OtosSyncState::Tracking;
-  bool legacyPoseSeen = false;
-  std::optional<FrameStamp> trackingFrame;
-  RequestId trackingCause = 0;
-  std::uint64_t lastPoseMs = 0;
+  OtosSyncState previousSync = OtosSyncState::Tracking;
+  std::uint64_t mutationAckMs = 0;
   LinkStatus link;
 };
 

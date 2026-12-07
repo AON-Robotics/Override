@@ -181,12 +181,12 @@ private:
   std::uint32_t lastPiLinkRefreshMs = 0;
   std::int32_t piLinkPressCount = 0;
   bool piMutationControlsEnabled = false;
-  coprocessor::OtosMeasurement piTargetPose{};
   const char* piRequestName = nullptr;
   coprocessor::RequestId piRequestId = 0;
   coprocessor::CommandResult piRequestResult;
   std::optional<coprocessor::OtosStatus> piOtosStatus;
   std::uint32_t piStatusMs = 0;
+  coprocessor::OtosMeasurement piTargetPose{};
 };
 
 }

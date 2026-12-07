@@ -16,13 +16,12 @@ using RequestId = std::uint32_t;
 enum class Command { Ping, ResetTracking, SetPose, GetStatus };
 enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
-  Rejected, HardwareFailure, Busy, InvalidArguments, RobotEnabled, CheckpointInvalid, FrameUnavailable,
-  UnknownOutcome,
+  Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
 };
 
 enum class CommandError {
   InvalidArguments, OtosUnavailable, OtosUnhealthy, Unsupported, Busy,
-  DuplicateRequest, StaleCheckpoint, NotStationary, HardwareFailure,
+  DuplicateRequest, HardwareFailure,
 };
 enum class OtosHealth {
   Unknown, Healthy, Warning, Fatal, I2cFailure, ReferenceLost, InvalidMeasurement,
@@ -82,23 +81,13 @@ bool start();
 RequestId sendCommand(Command command);
 inline RequestId ping() { return sendCommand(Command::Ping); }
 
-using CheckpointId = std::uint32_t;
-using StationaryCheck = bool (*)();
-
-/// Open a short-lived checkpoint in official autonomous. The check runs at submission and from
-/// the service tasks and must be fast and safe to call concurrently. Keep the
-/// robot stationary through completion or through recovery after an unknown result.
-CheckpointId beginStationaryCheckpoint(StationaryCheck stationary);
-bool endStationaryCheckpoint(CheckpointId checkpoint);
-
-/// With no checkpoint, mutations are permitted only while disabled.
-CommandSubmission resetTracking(CheckpointId checkpoint = 0);
-CommandSubmission setPose(const OtosMeasurement& pose, CheckpointId checkpoint = 0);
+/// Queue an OTOS command, then poll commandResult with the accepted ID.
+/// Keep the robot stationary for mutations, which require an odometry consumer
+/// and are interlocked with autonomous. SET_POSE uses inches forward/right and
+/// clockwise degrees.
+CommandSubmission resetTracking();
+CommandSubmission setPose(const OtosMeasurement& pose);
 CommandSubmission getStatus();
-
-/// Cooperatively poll until complete. At the deadline, withdraw unsent work;
-/// a dispatched mutation can have an unknown outcome.
-CommandResult waitForCommand(RequestId id, std::uint32_t timeoutMs);
 
 /// Poll by ID without waiting for the peer. The eight most recent completions
 /// remain available; invalid, unissued, and evicted IDs return Unknown.
@@ -113,8 +102,9 @@ LinkStatus linkStatus();
 std::optional<OtosMeasurement> latestOtosPose();
 OtosSyncState otosSyncState();
 
-/// Keep unresolved OTOS frames quarantined at official autonomous entry.
-/// Returns false while a standalone debug routine owns the drivetrain.
+/// Cancel unsent OTOS work and wait for an in-flight mutation's reply deadline
+/// before motion starts. Quarantine any unfinished frame change so autonomous
+/// can use its fallback odometry. Returns false if a debug auton is already running.
 bool prepareForAutonomous();
 bool beginAutonomousTest();
 void endAutonomousTest();
