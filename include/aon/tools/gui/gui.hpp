@@ -179,6 +179,7 @@ private:
   bool piTxStartupFailed = false;
   std::uint32_t lastPiPingMs = 0;
   std::uint32_t lastPiLinkRefreshMs = 0;
+  std::optional<std::uint32_t> lastPiCommandMs;
   std::int32_t piLinkPressCount = 0;
   bool piMutationControlsEnabled = false;
   const char* piRequestName = nullptr;

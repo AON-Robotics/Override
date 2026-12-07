@@ -12,6 +12,7 @@ namespace {
 
 constexpr std::uint32_t kPiPingIntervalMs = 1000;
 constexpr std::uint32_t kPiLinkRefreshMs = 100;
+constexpr std::uint32_t kPiCommandCooldownMs = 750;
 constexpr int kPiPoseControlsTop = 150;
 
 const ui::Button kResetTracking{10, 195, 157, 231, "RESET TRACKING", pros::Color::blue};
@@ -148,7 +149,8 @@ void Gui::openPiLink() {
 }
 
 void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
-  if (touchStatus.touch_status == pros::E_TOUCH_ERROR ||
+  if ((touchStatus.touch_status != pros::E_TOUCH_PRESSED &&
+       touchStatus.touch_status != pros::E_TOUCH_HELD) ||
       touchStatus.press_count == piLinkPressCount) return;
   piLinkPressCount = touchStatus.press_count;
   const int x = touchStatus.x, y = touchStatus.y;
@@ -170,6 +172,9 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
 
   using namespace coprocessor;
   if (piRequestResult.outcome == CommandOutcome::Pending) return;
+  const auto nowMs = pros::millis();
+  if (lastPiCommandMs && nowMs - *lastPiCommandMs < kPiCommandCooldownMs) return;
+
   CommandSubmission submission;
   if (kGetStatus.isHit(x, y)) {
     piRequestName = "GET_STATUS";
@@ -181,6 +186,7 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
     piRequestName = reset ? "RESET_TRACKING" : "SET_POSE";
     submission = reset ? resetTracking() : setPose(piTargetPose);
   }
+  if (submission.id) lastPiCommandMs = nowMs;
   piRequestId = submission.id;
   piRequestResult = {submission.outcome};
 }
