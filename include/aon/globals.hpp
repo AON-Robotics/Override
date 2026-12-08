@@ -134,31 +134,6 @@ aon::Piston brooks('z', aon::Piston::RETRACTED);
 
 #endif
 
-namespace aon {
-
-class Otos {
- public:
-  /// Call from the active routine after a successful settled move at a known reference.
-  [[nodiscard]] coprocessor::CommandResult reset() const {
-    const auto mode = pros::competition::get_status();
-    if (!coprocessor::ownsAutonomousRoutine(mode)) return {coprocessor::CommandOutcome::CheckpointEnded};
-    const auto brake = drivetrain.brakeForCheckpoint(mode);
-    if (brake == Drivetrain::CheckpointBrake::Failed) return {coprocessor::CommandOutcome::BrakeFailed};
-    if (brake == Drivetrain::CheckpointBrake::Ended) {
-      return {coprocessor::CommandOutcome::CheckpointEnded};
-    }
-    const auto result = coprocessor::resetTrackingAtCheckpoint([] {
-      return drivetrain.holdingStoppedCheckpoint();
-    }, 500);
-    drivetrain.releaseStoppedCheckpoint();
-    return result;
-  }
-};
-
-}  // namespace aon
-
-inline constexpr aon::Otos otos;
-
 // Misc
 aon::Orbit orbit(0, true, 0, 0);
 

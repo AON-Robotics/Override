@@ -1,9 +1,6 @@
 #ifndef AON_CONTROLS_SMART_MOTOR_HPP__
 #define AON_CONTROLS_SMART_MOTOR_HPP__
 
-#include <cmath>
-
-#include "pros/device.h"
 #include "pros/motors.hpp"
 
 /**
@@ -137,30 +134,6 @@ class SmartMotorGroup : public pros::MotorGroup {
   int GetDVoltage() { return d_voltage; }
   double GetAcceleration() { return acceleration; }
   uint64_t GetNow() { return now; }
-
-  std::int32_t brake() {
-    current_velocity = 0;
-    current_voltage = 0;
-    previous_time = pros::micros();
-    // MotorGroup::brake() reports only its first port's result. Check every
-    // brake individually so an empty bench port cannot veto a stopped drive.
-    bool braked = true;
-    for (const auto port : get_port_all()) {
-      if (pros::c::motor_brake(port) != 1 &&
-          pros::c::get_plugged_type(std::abs(port)) != pros::c::E_DEVICE_NONE) {
-        braked = false;
-      }
-    }
-    return braked ? 1 : PROS_ERR;
-  }
-
-  static bool brakeAll(std::initializer_list<SmartMotorGroup*> groups) {
-    bool braked = true;
-    for (auto* group : groups) {
-      if (group->brake() != 1) braked = false;
-    }
-    return braked;
-  }
 
   /// Setters
   void SetCurrentVoltage(double current_vol) { current_voltage = current_vol; }

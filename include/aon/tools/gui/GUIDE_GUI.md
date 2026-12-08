@@ -46,56 +46,19 @@ recent PING ACK, the last command result, OTOS health, and the current OTOS pose
 The robot starts the coprocessor at boot, before the GUI task. If TX setup
 fails, opening or reopening **PI LINK** retries it.
 
-Keep the robot stationary for **RESET TRACKING** and **SET POSE**. For bench
-testing, disable the robot or disconnect the handheld controller in standalone
-mode. The standalone autonomous testing build can also use the controls
-between test runs. Select **GET STATUS** to read sensor readiness and whether
-the Pi verified SET_POSE support. Use **−** and **+** to adjust the SET POSE
-target in 1-inch X/Y steps and 5-degree heading steps. X is forward, Y is right,
-and heading is clockwise. **RESET TRACKING** is at the bottom left and requests
-the OTOS origin at `(0, 0, 0)`.
+Disable the robot and keep it still for **RESET TRACKING** and **SET POSE**.
+**RESET TRACKING** requests `(0, 0, 0)`. For **SET POSE**, use **−** and
+**+** to adjust X and Y in 1-inch steps and heading in 5-degree steps. X is
+forward, Y is right, and heading is clockwise. **GET STATUS** shows OTOS
+readiness and SET POSE support in any mode.
 
-Both competition autonomous and the GUI Auton Runner block PI LINK pose
-changes. **GET STATUS** remains a read-only command. At autonomous entry the
-Brain cancels unsent manual pose changes and gives any dispatched mutation its
-remaining reply and pose deadlines. Fallback odometry can still run if that
-frame remains quarantined.
+The Brain drops a queued bench pose command if the robot is enabled before
+dispatch. A command already sent may finish on the Pi while driver control
+runs. **POSE SYNCED** means the Brain received the matching ACK and adopted a
+fresh OTOS sample near the target. If the result leaves the frame uncertain,
+check **GET STATUS** and re-establish a known pose while disabled.
 
-For an origin reset, use `otos.reset()` after a successful settled move at a known
-reference. See the [competition example](../../competition/README.md#resetting-otos-at-a-known-reference).
-For a nonzero target, use `setPoseAtCheckpoint`. Its supplied
-predicate must stay true only while this checkpoint is valid. It must be fast,
-safe to call from the coprocessor tasks, and avoid reentering the command service.
-The service rechecks the active mode and predicate before admission and dispatch.
-The given timeout includes waiting for an occupied command slot, the reply, and
-pose adoption.
-
-```cpp
-// The routine has stopped and verified its reference. This predicate checks
-// that it is still stationary at that same reference.
-using namespace aon::coprocessor;
-const auto result = setPoseAtCheckpoint({24.0, 12.0, 90.0}, stillAtReference, 500);
-if (result.outcome != CommandOutcome::PoseAdopted) return -1;
-// Resume this routine's motion here.
-```
-
-For a mutation, `PoseAdopted` means the Brain saw the matching ACK and adopted
-the next parsed OTOS pose. The pose must be within 0.25 inches and 2 degrees of
-the requested target. The Brain reports the exact target as its new origin,
-using the received sample for subsequent relative updates. An ACK without a
-pose leaves the result pending. `TimedOutBeforeDispatch` means the Brain never
-attempted the write and keeps its existing OTOS frame. A timeout or disconnect
-after dispatch, an uncertain write, or a mismatching pose quarantines the OTOS
-frame. The routine must abort on a result other than `PoseAdopted`. The service
-never automatically retries an accepted command. Use
-`drivetrain.resetPose()` for a Brain-only pose change.
-
-RaspberryPi PR #8 sends untagged `O,x,y,heading` samples. The Brain checks
-order and target proximity, but these packets cannot prove frame identity
-across an undetected Pi restart. The checkpoint guard applies before Brain
-dispatch. Once dispatched, a write may still take effect after the Brain
-times out or the checkpoint ends. Keep the robot stationary and inspect
-**GET STATUS** before explicitly re-establishing a known pose after a failure.
+For a reset inside field autonomous, see the [competition example](../../competition/README.md#resetting-otos-at-a-known-reference).
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|

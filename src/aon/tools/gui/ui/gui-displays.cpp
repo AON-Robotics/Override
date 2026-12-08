@@ -55,14 +55,6 @@ void drawPiMutationButtons(bool enabled) {
   }
 }
 
-bool canTestPiMutation() {
-  // The bench controls require a disabled robot or a standalone setup where
-  // driver control cannot move it. The service also guards the debug runner.
-  return pros::competition::is_disabled() ||
-         (!pros::competition::is_connected() &&
-          (TESTING_AUTONOMOUS || pros::Controller(pros::E_CONTROLLER_MASTER).is_connected() == 0));
-}
-
 const char* poseUnavailable(coprocessor::OtosSyncState state) {
   using coprocessor::OtosSyncState;
   switch (state) {
@@ -115,7 +107,7 @@ void Gui::openPiLink() {
     control.plus.draw(pros::E_TEXT_SMALL);
     control.drawValue(piTargetPose);
   }
-  piMutationControlsEnabled = canTestPiMutation();
+  piMutationControlsEnabled = pros::competition::is_disabled();
   drawPiMutationButtons(piMutationControlsEnabled);
   kGetStatus.draw(pros::E_TEXT_SMALL);
 
@@ -160,7 +152,7 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
   } else {
     const bool reset = kResetTracking.isHit(x, y);
     if (!reset && !kSetPose.isHit(x, y)) return;
-    if (!canTestPiMutation()) return;  // The screen explains how to enable the bench controls.
+    if (!pros::competition::is_disabled()) return;
     piRequestName = reset ? "RESET_TRACKING" : "SET_POSE";
     submission = reset ? resetTracking() : setPose(piTargetPose);
   }
@@ -188,7 +180,7 @@ void Gui::updatePiLink() {
     lastPiPingMs = nowMs;
   }
 
-  const bool canMutate = canTestPiMutation();
+  const bool canMutate = pros::competition::is_disabled();
   if (canMutate != piMutationControlsEnabled) {
     piMutationControlsEnabled = canMutate;
     drawPiMutationButtons(canMutate);
@@ -231,7 +223,7 @@ void Gui::updatePiLink() {
   }
   pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
                       "Keep robot still. Set pose target (in, deg)" :
-                      "Disable robot or unplug controller for bench test");
+                      "Disable robot to reset tracking or set pose");
 }
 
 void Gui::displayAutonMenu() {

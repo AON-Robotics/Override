@@ -16,9 +16,8 @@ using RequestId = std::uint32_t;
 enum class Command { Ping, ResetTracking, SetPose, GetStatus };
 enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
-  Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
-  PoseAdopted, CheckpointEnded, PoseMismatch,
-  TimedOutBeforeDispatch, BrakeFailed,
+  Rejected, HardwareFailure, Busy, InvalidArguments, ModeNotAllowed,
+  PoseAdopted, PoseMismatch, TimedOutBeforeDispatch,
 };
 
 enum class CommandError {
@@ -85,25 +84,12 @@ bool start();
 RequestId sendCommand(Command command);
 inline RequestId ping() { return sendCommand(Command::Ping); }
 
-/// Queue an OTOS command, then poll commandResult with the accepted ID.
-/// Keep the robot stationary for mutations, which require an odometry consumer
-/// and are interlocked with autonomous. SET_POSE uses inches forward/right and
-/// clockwise degrees.
+/// Queue a bench pose command while disabled, then poll commandResult with its ID.
+/// SET_POSE uses inches forward/right and clockwise degrees.
 CommandSubmission resetTracking();
 CommandSubmission setPose(const OtosMeasurement& pose);
+/// Read OTOS status in any competition mode.
 CommandSubmission getStatus();
-
-using StationaryCheck = bool (*)();
-
-/// Call from the active competition or GUI autonomous routine after stopping
-/// at a verified reference. The predicate must be fast and safe to call from
-/// USB tasks, and must not call back into the command service. Keep the robot
-/// stopped until the call returns. timeoutMs caps admission, dispatch, and pose
-/// adoption. TimedOutBeforeDispatch confirms no write was attempted. Only
-/// PoseAdopted confirms the new pose.
-CommandResult resetTrackingAtCheckpoint(StationaryCheck stillAtCheckpoint, std::uint32_t timeoutMs);
-CommandResult setPoseAtCheckpoint(const OtosMeasurement& pose, StationaryCheck stillAtCheckpoint,
-                                  std::uint32_t timeoutMs);
 
 /// Poll by ID without waiting for the peer. The eight most recent completions
 /// remain available; invalid, unissued, and evicted IDs return Unknown.
@@ -113,21 +99,6 @@ CommandResult commandResult(RequestId id);
 /// recentPingAck is true for 1.5 seconds after a matched PING reply.
 LinkStatus linkStatus();
 
-/// Latest raw OTOS pose received within the last 300 ms in a usable frame.
-/// X is forward and Y is right in inches. Heading is clockwise in degrees.
-std::optional<OtosMeasurement> latestOtosPose();
-OtosSyncState otosSyncState();
-
-/// Cancel unsent OTOS work and wait for an in-flight mutation's reply deadline
-/// before motion starts. Quarantine any unfinished frame change so autonomous
-/// can use its fallback odometry. Returns false if a debug auton is already running.
-bool prepareForAutonomous();
-/// Whether the caller owns the active competition or GUI routine in this mode.
-bool ownsAutonomousRoutine(std::uint8_t mode);
-void endAutonomous();
-bool beginAutonomousTest();
-void endAutonomousTest();
-
 using OtosHandler = void (*)(void* context, const std::optional<OtosMeasurement>& pose,
                              const std::optional<OtosMeasurement>& newOrigin);
 /// A missing pose invalidates the sample. A new origin accompanies the first
@@ -136,3 +107,16 @@ using OtosHandler = void (*)(void* context, const std::optional<OtosMeasurement>
 void setOtosHandler(OtosHandler handler, void* context);
 
 }  // namespace aon::coprocessor
+
+namespace aon {
+
+class Otos {
+ public:
+  /// Reset the physical OTOS during competition autonomous at a reference chosen
+  /// by the routine. Waits up to 500 ms for PoseAdopted and sends at most once.
+  [[nodiscard]] coprocessor::CommandResult reset() const;
+};
+
+}  // namespace aon
+
+inline constexpr aon::Otos otos;

@@ -19,12 +19,9 @@ void disabled() {}
 void competition_initialize() {}
 
 void autonomous() {
-  if (!aon::coprocessor::prepareForAutonomous()) return;  // A debug autonomous test is already active.
-  drivetrain.invalidateStoppedCheckpoint();
   aon::Configure(false); // Set drivetrain to hold for auton
   // TODO: add presetFunction
   aon::autonomousReader->ExecuteFunction("autonomous");
-  aon::coprocessor::endAutonomous();
   pros::delay(10);
 }
 

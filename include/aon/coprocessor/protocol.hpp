@@ -55,32 +55,30 @@ struct Transmission {
 
 enum class WriteResult { Written, Failed, Disconnected };
 enum class PoseDisposition { Discard, Sample, NewFrame };
+enum class PoseCommandMode { Disabled, Autonomous, DriverControl };
 
 // Owned by the coprocessor service. The caller serializes access.
 class CommandRequests {
  public:
-  RequestId queue(Command command, std::uint64_t nowMs,
-                  std::optional<OtosMeasurement> pose = std::nullopt);
-  std::optional<Transmission> beginTransmission(std::uint64_t nowMs,
-                                                bool autonomousActive = false,
-                                                RequestId authorizedAutonRequest = 0);
+  RequestId queue(Command command, std::uint64_t nowMs, PoseCommandMode requiredMode,
+                  std::optional<OtosMeasurement> pose,
+                  std::optional<std::uint64_t> deadlineMs);
+  std::optional<Transmission> beginTransmission(std::uint64_t nowMs, PoseCommandMode mode);
   void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
   void acknowledge(const Packet& packet, std::uint64_t nowMs);
   void disconnected(std::uint64_t nowMs);
   CommandResult result(RequestId id, std::uint64_t nowMs);
   LinkStatus status(std::uint64_t nowMs);
-  OtosSyncState syncState(std::uint64_t nowMs);
   PoseDisposition receivePose(const OtosMeasurement& pose, std::uint64_t nowMs,
                               std::optional<OtosMeasurement>& newOrigin);
   void poseAdopted();
-  void cancel(RequestId id, CommandOutcome outcome, std::uint64_t nowMs);
-  // Returns false only while a dispatched mutation is awaiting its outcome.
-  bool prepareForAutonomous(std::uint64_t nowMs);
 
  private:
   struct PendingRequest {
     Transmission transmission;
     Command command;
+    PoseCommandMode requiredMode;
+    std::optional<std::uint64_t> deadlineMs;
     std::uint64_t queuedMs;
     std::optional<std::uint64_t> sentMs;
     OtosMeasurement target;

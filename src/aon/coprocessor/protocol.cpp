@@ -130,10 +130,8 @@ const char* name(const CommandResult& result) {
     case CommandOutcome::HardwareFailure: return "HARDWARE_FAILURE";
     case CommandOutcome::Busy: return "BUSY";
     case CommandOutcome::InvalidArguments: return "INVALID_ARGUMENTS";
-    case CommandOutcome::AutonomousActive: return "AUTONOMOUS ACTIVE";
+    case CommandOutcome::ModeNotAllowed: return "MODE NOT ALLOWED";
     case CommandOutcome::PoseAdopted: return "POSE SYNCED";
-    case CommandOutcome::BrakeFailed: return "BRAKE FAILED";
-    case CommandOutcome::CheckpointEnded: return "CHECKPOINT ENDED";
     case CommandOutcome::PoseMismatch: return "POSE MISMATCH";
   }
   return "RESULT UNAVAILABLE";
@@ -220,39 +218,37 @@ CommandFrame encodeCommand(Command command, RequestId id, std::optional<OtosMeas
   return frame;
 }
 
-RequestId CommandRequests::queue(Command command, std::uint64_t nowMs,
-                                 std::optional<OtosMeasurement> pose) {
+RequestId CommandRequests::queue(Command command, std::uint64_t nowMs, PoseCommandMode requiredMode,
+                                 std::optional<OtosMeasurement> pose,
+                                 std::optional<std::uint64_t> deadlineMs) {
   expire(nowMs);
   // A timed-out write may still be blocked in PROS. Keep new requests out of
   // the queue until that write returns.
   if (pending || writingId != 0 || lastId == kMaxId) return 0;
   const bool mutation = changesCoordinates(command);
-  if (mutation && otosSync == OtosSyncState::AwaitingPose) return 0;
 
   const RequestId id = lastId + 1;
   const CommandFrame frame = encodeCommand(command, id, pose);
   if (frame.length == 0) return 0;
 
   lastId = id;
-  pending = PendingRequest{{id, frame, mutation}, command, nowMs, std::nullopt,
+  pending = PendingRequest{{id, frame, mutation}, command, requiredMode, deadlineMs, nowMs, std::nullopt,
                            pose.value_or(OtosMeasurement{}), std::nullopt};
   return id;
 }
 
 std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs,
-                                                               bool autonomousActive,
-                                                               RequestId authorizedAutonRequest) {
+                                                               PoseCommandMode mode) {
   expire(nowMs);
   if (!pending || pending->sentMs) return std::nullopt;
-  const bool mutation = changesCoordinates(pending->command);
-  if (autonomousActive && mutation && pending->transmission.id != authorizedAutonRequest) {
-    complete({CommandOutcome::AutonomousActive});
+  if (pending->transmission.changesOtosFrame && mode != pending->requiredMode) {
+    complete({CommandOutcome::ModeNotAllowed});
     return std::nullopt;
   }
 
   pending->sentMs = nowMs;
   writingId = pending->transmission.id;
-  if (mutation) {
+  if (pending->transmission.changesOtosFrame) {
     previousSync = otosSync;
     otosSync = OtosSyncState::AwaitingAcknowledgment;
   }
@@ -325,7 +321,7 @@ void CommandRequests::expire(std::uint64_t nowMs) {
   if (!pending) return;
   const auto started = pending->ackMs.value_or(pending->queuedMs);
   const auto timeout = pending->ackMs ? kOtosPoseTimeoutMs : kResponseTimeoutMs;
-  if (nowMs - started >= timeout) {
+  if (nowMs - started >= timeout || (pending->deadlineMs && nowMs >= *pending->deadlineMs)) {
     complete({CommandOutcome::TimedOut, mutationRoundTripMs()});
   }
 }
@@ -335,20 +331,11 @@ std::optional<std::uint32_t> CommandRequests::mutationRoundTripMs() const {
   return static_cast<std::uint32_t>(*pending->ackMs - *pending->sentMs);
 }
 
-void CommandRequests::cancel(RequestId id, CommandOutcome outcome, std::uint64_t nowMs) {
-  expire(nowMs);
-  if (pending && id == pending->transmission.id) complete({outcome, mutationRoundTripMs()});
-}
-
-OtosSyncState CommandRequests::syncState(std::uint64_t nowMs) {
-  expire(nowMs);
-  return otosSync;
-}
-
 PoseDisposition CommandRequests::receivePose(const OtosMeasurement& pose, std::uint64_t nowMs,
                                              std::optional<OtosMeasurement>& newOrigin) {
+  expire(nowMs);
   newOrigin.reset();
-  switch (syncState(nowMs)) {
+  switch (otosSync) {
     case OtosSyncState::Tracking: return PoseDisposition::Sample;
     case OtosSyncState::AwaitingAcknowledgment:
     case OtosSyncState::Uncertain: return PoseDisposition::Discard;
@@ -370,15 +357,6 @@ void CommandRequests::poseAdopted() {
   if (otosSync == OtosSyncState::AwaitingPose) {
     complete({CommandOutcome::PoseAdopted, mutationRoundTripMs()});
   }
-}
-
-bool CommandRequests::prepareForAutonomous(std::uint64_t nowMs) {
-  expire(nowMs);
-  if (pending && changesCoordinates(pending->command)) {
-    if (pending->sentMs) return false;
-    complete({CommandOutcome::AutonomousActive});
-  }
-  return true;
 }
 
 void CommandRequests::complete(CommandResult result) {

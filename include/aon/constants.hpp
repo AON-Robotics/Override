@@ -11,9 +11,7 @@
 
 // NOT using big robot = Using small robot
 #define USING_BIG_ROBOT false
-#ifndef TESTING_AUTONOMOUS
 #define TESTING_AUTONOMOUS false
-#endif
 
 // Smooth uneven V5 IMU readings without using OTOS drift for heading.
 // A larger value smooths more but delays the heading during turns.

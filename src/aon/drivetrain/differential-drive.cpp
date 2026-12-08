@@ -3,8 +3,6 @@
 namespace aon {
 
 void DifferentialDrive::tank(const double &left, const double &right){
-  std::lock_guard<pros::Mutex> lock(motorOutputMutex);
-  if (!motorOutputAllowed()) return;
   this->leftMotors.move_velocity(left);
   this->rightMotors.move_velocity(right);
 }
