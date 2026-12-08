@@ -30,20 +30,20 @@ struct AIVisionDetection {
   std::optional<int> confidence; // value could b absent
 };
 
-/// @brief list of detections
+/// @brief List of detections. An empty vector can be a successful read with no visible targets.
 struct AIVisionReadResult {
   std::vector<AIVisionDetection> detections;
   int error = 0;
   bool succeeded() const { return error == 0; }
 };
 
-/// @brief holds one optional target
+/// @brief Holds one optional target. An empty optional can be a successful read with no matching target.
 struct AIVisionLookupResult {
   std::optional<AIVisionDetection> detection;
   int error = 0;
   bool succeeded() const { return error == 0; }
 };
-// both result functions check if there are errors or no targets found or no targets are matches
+// succeeded() checks only error == 0; it does not indicate whether a target was found.
 
 
 
@@ -59,12 +59,20 @@ class AiVisionSensor {
   explicit AiVisionSensor(std::uint8_t port);
 
   // Enable/disable modes without resetting stored sensor configuration.
+  // Before enabling Colors (or All), configure and save color signatures and
+  // color codes on the sensor using the VEX AI Vision Utility. Enabling the
+  // mode does not define colors or codes; this class uses the stored configuration.
   // Returns false on failure
   bool enableDetection(AIVisionMode mode);
   bool disableDetection(AIVisionMode mode);
 
-  // Returns the enabled mode bitmask, or -1 on error.
+  // Returns the raw PROS mode bitmask, or -1 on error. Its flags are not
+  // AIVisionMode values; prefer isDetectionEnabled() for public mode queries.
   int getEnabledDetectionModes();
+
+  // True if the requested mode is enabled; All requires every mode enabled.
+  // False if disabled or on failure; check getLastError() to distinguish.
+  bool isDetectionEnabled(AIVisionMode mode);
 
   // Select a tag family; replace=true clears previously enabled families.
   bool setTagFamily(pros::AivisionTagFamily family, bool replace = false);

@@ -27,6 +27,18 @@ int AiVisionSensor::getEnabledDetectionModes() {
   return lastError ? -1 : modes;
 }
 
+bool AiVisionSensor::isDetectionEnabled(AIVisionMode mode) {
+  const auto mapped = toProsMode(mode);
+  if (!mapped) {
+    lastError = EINVAL;
+    return false;
+  }
+  const int modes = getEnabledDetectionModes();
+  if (modes < 0) return false;
+  const int mask = static_cast<int>(*mapped);
+  return (modes & mask) == mask;
+}
+
 bool AiVisionSensor::setTagFamily(pros::AivisionTagFamily family, bool replace) {
   errno = 0;
   const auto result = sensor.set_tag_family(family, replace);
