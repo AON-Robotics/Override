@@ -10,6 +10,10 @@ class HDrive : public Drivetrain {
   SmartMotorGroup rightMotors;
   SmartMotorGroup midMotors;
 
+  bool brakeDrive() override {
+    return SmartMotorGroup::brakeAll({&leftMotors, &rightMotors, &midMotors});
+  }
+
  public:
   HDrive(const std::initializer_list<std::int8_t> &leftPorts = {0},
          const std::initializer_list<std::int8_t> &rightPorts = {0},

@@ -365,6 +365,11 @@ bool prepareForAutonomous() {
   return true;
 }
 
+bool ownsAutonomousRoutine(std::uint8_t mode) {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  return autonomousOwner == pros::c::task_get_current() && checkpointModeActive(mode);
+}
+
 void endAutonomous() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   if (autonomousTestActive || autonomousOwner != pros::c::task_get_current()) return;

@@ -11,6 +11,10 @@ class XDrive : public Drivetrain {
   SmartMotorGroup backLeftMotors;
   SmartMotorGroup backRightMotors;
 
+  bool brakeDrive() override {
+    return SmartMotorGroup::brakeAll({&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors});
+  }
+
  public:
   XDrive(const std::initializer_list<std::int8_t> &FLPorts = {0},
          const std::initializer_list<std::int8_t> &FRPorts = {0},
@@ -72,15 +76,7 @@ class XDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
-  bool brakeForCheckpoint() {
-    return Drivetrain::brakeForCheckpoint([this] {
-      bool braked = true;
-      for (auto* motors : {&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors}) {
-        if (motors->brake() != 1) braked = false;
-      }
-      return braked;
-    });
-  }
+  using Drivetrain::brakeForCheckpoint;
 
   /// @brief Goes to the target point
   /// @param target The intended destination using the gps coordinate system (x, y) both need to be in the range (-1.8, 1.8)

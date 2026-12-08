@@ -85,7 +85,6 @@ class CommandRequests {
     std::optional<std::uint64_t> sentMs;
     OtosMeasurement target;
     std::optional<std::uint64_t> ackMs;
-    bool writeSucceeded = false;
   };
 
   struct CompletedRequest {

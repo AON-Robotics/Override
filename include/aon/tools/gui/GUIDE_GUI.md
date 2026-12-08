@@ -61,8 +61,9 @@ Brain cancels unsent manual pose changes and gives any dispatched mutation its
 remaining reply and pose deadlines. Fallback odometry can still run if that
 frame remains quarantined.
 
-An autonomous routine can explicitly call `resetTrackingAtCheckpoint` or
-`setPoseAtCheckpoint` after stopping at a verified reference. The supplied
+For an origin reset, use `otos.reset()` after a successful settled move at a known
+reference. See the [competition example](../../competition/README.md#resetting-otos-at-a-known-reference).
+For a nonzero target, use `setPoseAtCheckpoint`. Its supplied
 predicate must stay true only while this checkpoint is valid. It must be fast,
 safe to call from the coprocessor tasks, and avoid reentering the command service.
 The service rechecks the active mode and predicate before admission and dispatch.
@@ -74,7 +75,6 @@ pose adoption.
 // that it is still stationary at that same reference.
 using namespace aon::coprocessor;
 const auto result = setPoseAtCheckpoint({24.0, 12.0, 90.0}, stillAtReference, 500);
-// For the origin, use resetTrackingAtCheckpoint(stillAtReference, 500).
 if (result.outcome != CommandOutcome::PoseAdopted) return -1;
 // Resume this routine's motion here.
 ```

@@ -18,7 +18,7 @@ enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
   Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
   PoseAdopted, CheckpointEnded, PoseMismatch,
-  TimedOutBeforeDispatch,
+  TimedOutBeforeDispatch, BrakeFailed,
 };
 
 enum class CommandError {
@@ -56,15 +56,11 @@ struct CommandSubmission {
   CommandOutcome outcome = CommandOutcome::Unknown;
 };
 
-enum class CommandStage { Admission, Queued, Writing, Written, MatchedAck };
-
 struct CommandResult {
   CommandOutcome outcome = CommandOutcome::Unknown;
   std::optional<std::uint32_t> roundTripMs = std::nullopt;
   std::optional<CommandError> error = std::nullopt;
   std::optional<OtosStatus> otosStatus = std::nullopt;
-  // Furthest confirmed stage when this request completed.
-  CommandStage stage = CommandStage::Admission;
 };
 
 const char* name(const CommandResult& result);
@@ -126,6 +122,8 @@ OtosSyncState otosSyncState();
 /// before motion starts. Quarantine any unfinished frame change so autonomous
 /// can use its fallback odometry. Returns false if a debug auton is already running.
 bool prepareForAutonomous();
+/// Whether the caller owns the active competition or GUI routine in this mode.
+bool ownsAutonomousRoutine(std::uint8_t mode);
 void endAutonomous();
 bool beginAutonomousTest();
 void endAutonomousTest();

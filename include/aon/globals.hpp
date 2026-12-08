@@ -138,9 +138,13 @@ namespace aon {
 
 class Otos {
  public:
-  /// Call from the active auton routine after brakeForCheckpoint succeeds.
+  /// Call from the active routine after a successful settled move at a known reference.
   [[nodiscard]] coprocessor::CommandResult reset() const {
-    if (!drivetrain.ownsStoppedCheckpoint()) {
+    const auto mode = pros::competition::get_status();
+    if (!coprocessor::ownsAutonomousRoutine(mode)) return {coprocessor::CommandOutcome::CheckpointEnded};
+    const auto brake = drivetrain.brakeForCheckpoint(mode);
+    if (brake == Drivetrain::CheckpointBrake::Failed) return {coprocessor::CommandOutcome::BrakeFailed};
+    if (brake == Drivetrain::CheckpointBrake::Ended) {
       return {coprocessor::CommandOutcome::CheckpointEnded};
     }
     const auto result = coprocessor::resetTrackingAtCheckpoint([] {

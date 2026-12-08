@@ -154,6 +154,14 @@ class SmartMotorGroup : public pros::MotorGroup {
     return braked ? 1 : PROS_ERR;
   }
 
+  static bool brakeAll(std::initializer_list<SmartMotorGroup*> groups) {
+    bool braked = true;
+    for (auto* group : groups) {
+      if (group->brake() != 1) braked = false;
+    }
+    return braked;
+  }
+
   /// Setters
   void SetCurrentVoltage(double current_vol) { current_voltage = current_vol; }
   void SetCurrentVelocity(double current_vel) {

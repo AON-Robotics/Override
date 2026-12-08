@@ -21,6 +21,8 @@ class Drivetrain {
 
   public:
 
+  enum class CheckpointBrake { Held, Ended, Failed };
+
   /// @brief This struct holds the factors by which inputs will be scaled when driving during `turbo` and `!turbo` states
   struct SpeedFactors {
     double forwardNoTurbo = 0.5;
@@ -59,15 +61,23 @@ class Drivetrain {
     return true;
   }
 
-  template <typename Brake>
-  bool brakeForCheckpoint(Brake applyBrake) {
+  // Called under motorOutputMutex. Braking bypasses velocity slew limiting.
+  virtual bool brakeDrive() = 0;
+
+  bool abortProfiledMove() {
     std::lock_guard<pros::Mutex> lock(motorOutputMutex);
-    if (!motorOutputAllowed()) return false;
-    const auto mode = pros::competition::get_status();
-    if (!applyBrake() || pros::competition::get_status() != mode) return false;
+    if (motorOutputAllowed()) brakeDrive();
+    return false;
+  }
+
+  CheckpointBrake brakeForCheckpoint(std::uint8_t mode) {
+    std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+    if (!motorOutputAllowed() || pros::competition::get_status() != mode) return CheckpointBrake::Ended;
+    if (!brakeDrive()) return CheckpointBrake::Failed;
+    if (pros::competition::get_status() != mode) return CheckpointBrake::Ended;
     checkpointMode.store(mode);
     checkpointOwner.store(pros::c::task_get_current());
-    return true;
+    return CheckpointBrake::Held;
   }
 
   std::unique_ptr<Odometry> odometry;
@@ -121,10 +131,6 @@ class Drivetrain {
   bool holdingStoppedCheckpoint() const {
     return checkpointOwner.load() != nullptr &&
            checkpointMode.load() == pros::competition::get_status();
-  }
-
-  bool ownsStoppedCheckpoint() const {
-    return checkpointOwner.load() == pros::c::task_get_current();
   }
 
   void releaseStoppedCheckpoint() {
@@ -428,14 +434,18 @@ class Drivetrain {
   /// @param settle If true, robot will stop after movement, if false, it will proceed at a constant speed
   /// @return Whether the requested distance was reached.
   bool driveProfiled(double dist = TILE_WIDTH, bool settle = true) {
-    if (!hasFreshPose()) { stop(); return false; }
+    if (!std::isfinite(dist) || !hasFreshPose()) return abortProfiledMove();
     if (dist == 0) {
       if (settle) stop();
       return true;
     }
 
-    const int sign = dist / abs(dist);  // Direction of the movement
-    dist = abs(dist);                   // Setting the magnitude to positive
+    const int sign = dist < 0 ? -1 : 1;
+    dist = std::abs(dist);
+    // Allow startup on short moves and retain the distance / 3 in/s budget.
+    Timer deadline(static_cast<uint32_t>(std::clamp(dist / 3.0 * 1000, 500.0, double(UINT32_MAX))));
+    Timer stall(750);
+    double lastProgress = 0;
 
     double dt = 0.02;                   // (s)
     double currVelocity = 0;
@@ -450,9 +460,14 @@ class Drivetrain {
     this->yProfile->setFinalVelocity(settle ? 0 : 100);
 
     while (traveledDist < dist) {
-      if (!hasFreshPose()) { stop(); return false; }
+      if (deadline.isCompleted() || !hasFreshPose()) return abortProfiledMove();
       const Pose currentPose = odometry->getPose();
       traveledDist = (Vector().SetPosition(currentPose.x, currentPose.y) - startPos).GetMagnitude();
+      if (!std::isfinite(traveledDist) || stall.isCompleted()) return abortProfiledMove();
+      if (traveledDist >= lastProgress + 0.05) {
+        lastProgress = traveledDist;
+        stall.reset();
+      }
       double remainingDist = dist - traveledDist;
       now = pros::micros() / 1E6;
       dt = now - lastTime;

@@ -9,6 +9,10 @@ class DifferentialDrive : public Drivetrain {
   SmartMotorGroup leftMotors;
   SmartMotorGroup rightMotors;
 
+  bool brakeDrive() override {
+    return SmartMotorGroup::brakeAll({&leftMotors, &rightMotors});
+  }
+
  public:
   DifferentialDrive(const std::initializer_list<std::int8_t> &leftPorts = {0},
             const std::initializer_list<std::int8_t> &rightPorts = {0},
@@ -49,13 +53,7 @@ class DifferentialDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
-  bool brakeForCheckpoint() {
-    return Drivetrain::brakeForCheckpoint([this] {
-      const bool leftBraked = leftMotors.brake() == 1;
-      const bool rightBraked = rightMotors.brake() == 1;
-      return leftBraked && rightBraked;
-    });
-  }
+  using Drivetrain::brakeForCheckpoint;
 
   /// @brief Goes to the target point
   /// @param pose The target pose

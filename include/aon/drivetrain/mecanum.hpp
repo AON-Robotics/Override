@@ -11,6 +11,10 @@ class MecanumDrive : public Drivetrain {
   SmartMotorGroup backLeftMotors;
   SmartMotorGroup backRightMotors;
 
+  bool brakeDrive() override {
+    return SmartMotorGroup::brakeAll({&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors});
+  }
+
  public:
   MecanumDrive(const std::initializer_list<std::int8_t> &FLPorts = {0},
          const std::initializer_list<std::int8_t> &FRPorts = {0},
