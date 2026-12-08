@@ -3,6 +3,8 @@
 #ifndef AON_GLOBALS_HPP_
 #define AON_GLOBALS_HPP_
 
+#include <optional>
+
 #include "./constants.hpp"
 #include "../api.h"
 #include "pros/motors.hpp"
@@ -22,6 +24,7 @@
 #include "./math/scaling/exponential-scaler.hpp"
 #include "./math/scaling/cubic-scaler.hpp"
 #include "./math/scaling/driver-profile.hpp"
+#include "./math/timer.hpp"
 
 namespace aon::operator_control {
 
@@ -133,6 +136,37 @@ aon::Piston arrow('z', aon::Piston::RETRACTED);
 aon::Piston brooks('z', aon::Piston::RETRACTED);
 
 #endif
+
+namespace aon {
+
+class Otos {
+ public:
+  static constexpr double stationaryRpmLimit = 3.0;
+
+  /// Call from an auton routine at a verified checkpoint after stopping the drivetrain.
+  [[nodiscard]] coprocessor::CommandResult reset() const {
+    const auto stationary = [] { return !drivetrain.unsettledMotor(stationaryRpmLimit); };
+    const auto mode = pros::competition::get_status();
+    Timer settleDeadline(750);
+    std::optional<Timer> stillFor;
+    while (!settleDeadline.isCompleted()) {
+      if (pros::competition::get_status() != mode) return {coprocessor::CommandOutcome::CheckpointEnded};
+      if (!stationary()) {
+        stillFor.reset();
+      } else if (!stillFor) {
+        stillFor.emplace(100);
+      } else if (stillFor->isCompleted()) {
+        return coprocessor::resetTrackingAtCheckpoint(stationary, 500);
+      }
+      pros::delay(20);
+    }
+    return {coprocessor::CommandOutcome::DriveNotStationary};
+  }
+};
+
+}  // namespace aon
+
+inline constexpr aon::Otos otos;
 
 // Misc
 aon::Orbit orbit(0, true, 0, 0);

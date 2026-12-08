@@ -49,6 +49,16 @@ class DifferentialDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
+  std::optional<UnsettledMotor> unsettledMotor(double rpmLimit) const {
+    if (const auto motor = leftMotors.unsettledMotor(rpmLimit)) return motor;
+    return rightMotors.unsettledMotor(rpmLimit);
+  }
+
+  void brake() {
+    leftMotors.brake();
+    rightMotors.brake();
+  }
+
   /// @brief Goes to the target point
   /// @param pose The target pose
   /// @note Pose X/Y are inches; heading is clockwise degrees.

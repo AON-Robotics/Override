@@ -315,6 +315,24 @@ int multiple(){
   return 1;
 }
 
+int testOtosReset() {
+  drivetrain.move(10);
+  drivetrain.brake();
+  const auto reset = otos.reset();
+  const auto motor = reset.outcome == coprocessor::CommandOutcome::DriveNotStationary
+      ? drivetrain.unsettledMotor(Otos::stationaryRpmLimit) : std::nullopt;
+  if (motor && std::isfinite(motor->rpm)) {
+    mainController.print(1, 0, "P%02d %5.1f RPM  ", motor->port, motor->rpm);
+  } else if (motor) {
+    mainController.print(1, 0, "P%02d no RPM     ", motor->port);
+  } else {
+    mainController.print(1, 0, "%-19s", coprocessor::name(reset));
+  }
+  if (reset.outcome != coprocessor::CommandOutcome::PoseAdopted) return -1;
+  drivetrain.move(10);
+  return drivetrain.hasFreshPose() ? 0 : -1;
+}
+
 void turns(){
   for (int i = 0; i < 4; i++){drivetrain.turn(); pros::delay(750);}
   for (int i = 0; i < 4; i++){drivetrain.turn(-90); pros::delay(750);}

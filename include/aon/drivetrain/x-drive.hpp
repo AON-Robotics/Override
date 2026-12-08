@@ -72,6 +72,20 @@ class XDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
+  std::optional<UnsettledMotor> unsettledMotor(double rpmLimit) const {
+    for (const auto* motors : {&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors}) {
+      if (const auto motor = motors->unsettledMotor(rpmLimit)) return motor;
+    }
+    return std::nullopt;
+  }
+
+  void brake() {
+    frontLeftMotors.brake();
+    frontRightMotors.brake();
+    backLeftMotors.brake();
+    backRightMotors.brake();
+  }
+
   /// @brief Goes to the target point
   /// @param target The intended destination using the gps coordinate system (x, y) both need to be in the range (-1.8, 1.8)
   /// @note Pose X/Y are inches; heading is clockwise degrees.

@@ -2,6 +2,9 @@
 
 void initialize() {
   aon::InitializeRobotServices();
+  aon::gui->setTestRegister([] {
+    aon::gui->registerTestFunction(&aon::tests::testOtosReset, "10 in + OTOS Reset");
+  });
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);

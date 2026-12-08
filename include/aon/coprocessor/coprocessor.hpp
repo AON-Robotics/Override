@@ -18,7 +18,7 @@ enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
   Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
   PoseAdopted, CheckpointEnded, PoseMismatch,
-  TimedOutBeforeDispatch,
+  TimedOutBeforeDispatch, DriveNotStationary,
 };
 
 enum class CommandError {
@@ -62,6 +62,8 @@ struct CommandResult {
   std::optional<CommandError> error = std::nullopt;
   std::optional<OtosStatus> otosStatus = std::nullopt;
 };
+
+const char* name(const CommandResult& result);
 
 struct LinkStatus {
   // TX setup and recent peer activity are independent.

@@ -388,12 +388,7 @@ class Drivetrain {
 
     const int sign = dist / abs(dist);  // Direction of the movement
     dist = abs(dist);                   // Setting the magnitude to positive
-    
-    // Timeout determined experimentally
-    const uint32_t timeoutMs = (dist / 3.0) * 1E3;
-    Timer timer;
-    timer.start(timeoutMs);
-    
+
     double dt = 0.02;                   // (s)
     double currVelocity = 0;
     double traveledDist = 0;
@@ -405,7 +400,7 @@ class Drivetrain {
     this->yProfile->setVelocity(this->getRPM());
     this->yProfile->setFinalVelocity(settle ? 0 : 100);
 
-    while (traveledDist < dist && !timer.isCompleted()) {
+    while (traveledDist < dist) {
       if (!hasFreshPose()) { stop(); return; }
       const Pose currentPose = odometry->getPose();
       traveledDist = (Vector().SetPosition(currentPose.x, currentPose.y) - startPos).GetMagnitude();
@@ -534,7 +529,8 @@ class Drivetrain {
   /// @brief Moves the robot a given distance
   /// @param dist The distance to move in \b inches
   /// @param settle If true, robot will stop after movement, if false, it will proceed at a constant speed
-  /// @details A positive `dist` makes the robot go forward while a negative `dist` makes the robot go backwards
+  /// @details Positive `dist` moves forward and negative `dist` moves backward.
+  /// The move waits for the target distance and stops early if odometry goes stale.
   void move(const double &dist = TILE_WIDTH, bool settle = true) { // TODO: change this settle variable to a more direct `double finalVelocity = 0` or similar (ideally same concept just a better name)
     driveProfiled(dist, settle);
   }

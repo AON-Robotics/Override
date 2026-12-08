@@ -116,6 +116,29 @@ const char* name(OtosHealth value) { return kHealth[static_cast<std::size_t>(val
 const char* name(OtosCalibration value) { return kCalibration[static_cast<std::size_t>(value)]; }
 const char* name(OtosStreaming value) { return kStreaming[static_cast<std::size_t>(value)]; }
 
+const char* name(const CommandResult& result) {
+  if (result.error) return name(*result.error);
+  switch (result.outcome) {
+    case CommandOutcome::Unknown: return "RESULT UNAVAILABLE";
+    case CommandOutcome::Pending: return result.roundTripMs ? "ACK OK / VERIFYING POSE" : "WAITING FOR ACK";
+    case CommandOutcome::Acknowledged: return "ACK OK";
+    case CommandOutcome::TimedOut: return result.roundTripMs ? "POSE TIMEOUT" : "ACK TIMEOUT";
+    case CommandOutcome::TimedOutBeforeDispatch: return "EXPIRED BEFORE SEND";
+    case CommandOutcome::WriteFailed: return "USB WRITE FAILED";
+    case CommandOutcome::Disconnected: return "DISCONNECTED";
+    case CommandOutcome::Rejected: return "REJECTED";
+    case CommandOutcome::HardwareFailure: return "HARDWARE_FAILURE";
+    case CommandOutcome::Busy: return "BUSY";
+    case CommandOutcome::InvalidArguments: return "INVALID_ARGUMENTS";
+    case CommandOutcome::AutonomousActive: return "AUTONOMOUS ACTIVE";
+    case CommandOutcome::PoseAdopted: return "POSE SYNCED";
+    case CommandOutcome::CheckpointEnded: return "CHECKPOINT ENDED";
+    case CommandOutcome::PoseMismatch: return "POSE MISMATCH";
+    case CommandOutcome::DriveNotStationary: return "DRIVE NOT STILL";
+  }
+  return "RESULT UNAVAILABLE";
+}
+
 bool PacketReader::feed(char byte, Packet& packet) {
   if (byte == '\n') return finishLine(packet);
   if (discardLine) return false;

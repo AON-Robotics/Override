@@ -63,29 +63,6 @@ bool canTestPiMutation() {
           (TESTING_AUTONOMOUS || pros::Controller(pros::E_CONTROLLER_MASTER).is_connected() == 0));
 }
 
-const char* resultText(const coprocessor::CommandResult& result) {
-  using coprocessor::CommandOutcome;
-  if (result.error) return coprocessor::name(*result.error);
-  switch (result.outcome) {
-    case CommandOutcome::Unknown: return "RESULT UNAVAILABLE";
-    case CommandOutcome::Pending: return result.roundTripMs ? "ACK OK / VERIFYING POSE" : "WAITING FOR ACK";
-    case CommandOutcome::Acknowledged: return "ACK OK";
-    case CommandOutcome::TimedOut: return "ACK TIMEOUT";
-    case CommandOutcome::TimedOutBeforeDispatch: return "EXPIRED BEFORE SEND";
-    case CommandOutcome::WriteFailed: return "USB WRITE FAILED";
-    case CommandOutcome::Disconnected: return "DISCONNECTED";
-    case CommandOutcome::Rejected: return "REJECTED";
-    case CommandOutcome::HardwareFailure: return "HARDWARE_FAILURE";
-    case CommandOutcome::Busy: return "BUSY";
-    case CommandOutcome::InvalidArguments: return "INVALID_ARGUMENTS";
-    case CommandOutcome::AutonomousActive: return "AUTONOMOUS ACTIVE";
-    case CommandOutcome::PoseAdopted: return "POSE SYNCED";
-    case CommandOutcome::CheckpointEnded: return "CHECKPOINT ENDED";
-    case CommandOutcome::PoseMismatch: return "POSE MISMATCH";
-  }
-  return "RESULT UNAVAILABLE";
-}
-
 const char* poseUnavailable(coprocessor::OtosSyncState state) {
   using coprocessor::OtosSyncState;
   switch (state) {
@@ -228,10 +205,10 @@ void Gui::updatePiLink() {
   if (piRequestName) {
     if (piRequestId) {
       pros::screen::print(pros::E_TEXT_SMALL, 10, 64, "%s #%" PRIu32 "  %s",
-                          piRequestName, piRequestId, resultText(piRequestResult));
+                          piRequestName, piRequestId, coprocessor::name(piRequestResult));
     } else {
       pros::screen::print(pros::E_TEXT_SMALL, 10, 64, "%s  %s",
-                          piRequestName, resultText(piRequestResult));
+                          piRequestName, coprocessor::name(piRequestResult));
     }
   }
   if (piOtosStatus) {

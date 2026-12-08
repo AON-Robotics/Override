@@ -1,6 +1,9 @@
 #ifndef AON_CONTROLS_SMART_MOTOR_HPP__
 #define AON_CONTROLS_SMART_MOTOR_HPP__
 
+#include <cmath>
+#include <optional>
+
 #include "pros/motors.hpp"
 
 /**
@@ -103,6 +106,11 @@ class SmartMotor : public pros::Motor {
  *
  */
 
+struct UnsettledMotor {
+  int port;
+  double rpm;
+};
+
 class SmartMotorGroup : public pros::MotorGroup {
  private:
   double current_voltage;
@@ -134,6 +142,23 @@ class SmartMotorGroup : public pros::MotorGroup {
   int GetDVoltage() { return d_voltage; }
   double GetAcceleration() { return acceleration; }
   uint64_t GetNow() { return now; }
+
+  std::optional<UnsettledMotor> unsettledMotor(double rpmLimit) const {
+    const auto motorCount = size();
+    if (motorCount <= 0) return UnsettledMotor{0, PROS_ERR_F};
+    for (std::uint8_t i = 0; i < motorCount; ++i) {
+      const double rpm = get_actual_velocity(i);
+      if (!(std::abs(rpm) <= rpmLimit)) return UnsettledMotor{std::abs(get_port(i)), rpm};
+    }
+    return std::nullopt;
+  }
+
+  std::int32_t brake() {
+    current_velocity = 0;
+    current_voltage = 0;
+    previous_time = pros::micros();
+    return pros::MotorGroup::brake();
+  }
 
   /// Setters
   void SetCurrentVoltage(double current_vol) { current_voltage = current_vol; }
