@@ -1,5 +1,6 @@
 #include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace aon {
 
@@ -39,31 +40,32 @@ void GuiDebug::DisplayLiveGraph() {
   }
 
   // Draw data points
-  if (graphBuffer[0].x != 0 || graphBuffer[0].y != 0) {
+  const double xRange = graphMaxX - graphMinX;
+  const double yRange = graphMaxY - graphMinY;
+  if (graphBufferCount > 0 && std::isfinite(xRange) && std::isfinite(yRange) &&
+      xRange > 0 && yRange > 0) {
     pros::screen::set_pen(pros::Color::green);
-    
-    for (int i = 1; i < GuiDebug::GRAPH_BUFFER_SIZE; i++) {
-      int prevIdx = (i - 1);
-      double prevX = graphBuffer[prevIdx].x;
-      double prevY = graphBuffer[prevIdx].y;
-      
-      double currX = graphBuffer[i].x;
-      double currY = graphBuffer[i].y;
-      
-      if (graphMaxX - graphMinX < 0.001 || graphMaxY - graphMinY < 0.001) continue;
-      
-      int screenPrevX = graphX1 + (int)((prevX - graphMinX) / (graphMaxX - graphMinX) * graphW);
-      int screenPrevY = graphY2 - (int)((prevY - graphMinY) / (graphMaxY - graphMinY) * graphH);
-      
-      int screenCurrX = graphX1 + (int)((currX - graphMinX) / (graphMaxX - graphMinX) * graphW);
-      int screenCurrY = graphY2 - (int)((currY - graphMinY) / (graphMaxY - graphMinY) * graphH);
-      
-      screenPrevX = std::max(graphX1, std::min(graphX2, screenPrevX));
-      screenPrevY = std::max(graphY1, std::min(graphY2, screenPrevY));
-      screenCurrX = std::max(graphX1, std::min(graphX2, screenCurrX));
-      screenCurrY = std::max(graphY1, std::min(graphY2, screenCurrY));
-      
-      pros::screen::draw_line(screenPrevX, screenPrevY, screenCurrX, screenCurrY);
+    const int oldest = (graphBufferIndex + GRAPH_BUFFER_SIZE - graphBufferCount) % GRAPH_BUFFER_SIZE;
+    int screenPrevX = 0, screenPrevY = 0;
+    bool havePrevious = false;
+    for (int i = 0; i < graphBufferCount; ++i) {
+      const auto& point = graphBuffer[(oldest + i) % GRAPH_BUFFER_SIZE];
+      if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+        havePrevious = false;
+        continue;
+      }
+      const double x = std::clamp((point.x - graphMinX) / xRange, 0.0, 1.0);
+      const double y = std::clamp((point.y - graphMinY) / yRange, 0.0, 1.0);
+      const int screenCurrX = graphX1 + static_cast<int>(x * graphW);
+      const int screenCurrY = graphY2 - static_cast<int>(y * graphH);
+      if (havePrevious) {
+        pros::screen::draw_line(screenPrevX, screenPrevY, screenCurrX, screenCurrY);
+      } else {
+        pros::screen::fill_circle(screenCurrX, screenCurrY, 2);
+      }
+      screenPrevX = screenCurrX;
+      screenPrevY = screenCurrY;
+      havePrevious = true;
     }
   }
 
@@ -75,10 +77,14 @@ void GuiDebug::DisplayLiveGraph() {
   pros::screen::print(pros::E_TEXT_SMALL, graphX2 - 20, graphY2 + 8, "%.1f", graphMaxX);
 
   // Display current values
-  pros::screen::print(pros::E_TEXT_SMALL, 40, BRAIN_SCREEN_HEIGHT - 40, "X: %.2f", 
-    graphBuffer[graphBufferIndex > 0 ? graphBufferIndex - 1 : GuiDebug::GRAPH_BUFFER_SIZE - 1].x);
-  pros::screen::print(pros::E_TEXT_SMALL, BRAIN_SCREEN_WIDTH / 2 + 20, BRAIN_SCREEN_HEIGHT - 40, "Y: %.2f", 
-    graphBuffer[graphBufferIndex > 0 ? graphBufferIndex - 1 : GuiDebug::GRAPH_BUFFER_SIZE - 1].y);
+  if (graphBufferCount > 0) {
+    const auto& latest = graphBuffer[(graphBufferIndex + GRAPH_BUFFER_SIZE - 1) % GRAPH_BUFFER_SIZE];
+    pros::screen::print(pros::E_TEXT_SMALL, 40, BRAIN_SCREEN_HEIGHT - 40, "X: %.2f", latest.x);
+    pros::screen::print(pros::E_TEXT_SMALL, BRAIN_SCREEN_WIDTH / 2 + 20, BRAIN_SCREEN_HEIGHT - 40, "Y: %.2f", latest.y);
+  } else {
+    pros::screen::print(pros::E_TEXT_SMALL, 40, BRAIN_SCREEN_HEIGHT - 40, "X: --");
+    pros::screen::print(pros::E_TEXT_SMALL, BRAIN_SCREEN_WIDTH / 2 + 20, BRAIN_SCREEN_HEIGHT - 40, "Y: --");
+  }
 }
 
 void GuiDebug::HandleLiveGraphTouch() {

@@ -45,6 +45,7 @@ public:
   static constexpr int GRAPH_BUFFER_SIZE = 300;
   GraphPoint graphBuffer[GRAPH_BUFFER_SIZE] = {};
   int graphBufferIndex = 0;
+  int graphBufferCount = 0;  // number of valid samples (0..GRAPH_BUFFER_SIZE)
   double graphMinX = -10.0, graphMaxX = 10.0;
   double graphMinY = -10.0, graphMaxY = 10.0;
   bool graphAutoScale = true;
