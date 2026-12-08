@@ -71,6 +71,7 @@ const char* resultText(const coprocessor::CommandResult& result) {
     case CommandOutcome::Pending: return result.roundTripMs ? "ACK OK / VERIFYING POSE" : "WAITING FOR ACK";
     case CommandOutcome::Acknowledged: return "ACK OK";
     case CommandOutcome::TimedOut: return "ACK TIMEOUT";
+    case CommandOutcome::TimedOutBeforeDispatch: return "EXPIRED BEFORE SEND";
     case CommandOutcome::WriteFailed: return "USB WRITE FAILED";
     case CommandOutcome::Disconnected: return "DISCONNECTED";
     case CommandOutcome::Rejected: return "REJECTED";

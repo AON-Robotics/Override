@@ -65,7 +65,9 @@ An autonomous routine can explicitly call `resetTrackingAtCheckpoint` or
 `setPoseAtCheckpoint` after stopping at a verified reference. The supplied
 predicate must stay true only while this checkpoint is valid. It must be fast,
 safe to call from the coprocessor tasks, and avoid reentering the command service.
-The service rechecks the active mode and predicate at dispatch and while waiting.
+The service rechecks the active mode and predicate before admission and dispatch.
+The given timeout includes waiting for an occupied command slot, the reply, and
+pose adoption.
 
 ```cpp
 // The routine has stopped and verified its reference. This predicate checks
@@ -81,9 +83,11 @@ For a mutation, `PoseAdopted` means the Brain saw the matching ACK and adopted
 the next parsed OTOS pose. The pose must be within 0.25 inches and 2 degrees of
 the requested target. The Brain reports the exact target as its new origin,
 using the received sample for subsequent relative updates. An ACK without a
-pose leaves the result pending. A timeout, disconnect, uncertain write, or
-mismatching pose quarantines the OTOS frame. The routine must abort on a result
-other than `PoseAdopted`. The service never automatically retries. Use
+pose leaves the result pending. `TimedOutBeforeDispatch` means the Brain never
+attempted the write and keeps its existing OTOS frame. A timeout or disconnect
+after dispatch, an uncertain write, or a mismatching pose quarantines the OTOS
+frame. The routine must abort on a result other than `PoseAdopted`. The service
+never automatically retries an accepted command. Use
 `drivetrain.resetPose()` for a Brain-only pose change.
 
 RaspberryPi PR #8 sends untagged `O,x,y,heading` samples. The Brain checks

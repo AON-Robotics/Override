@@ -18,6 +18,7 @@ enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
   Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
   PoseAdopted, CheckpointEnded, PoseMismatch,
+  TimedOutBeforeDispatch,
 };
 
 enum class CommandError {
@@ -95,8 +96,9 @@ using StationaryCheck = bool (*)();
 /// Call from the active competition or GUI autonomous routine after stopping
 /// at a verified reference. The predicate must be fast and safe to call from
 /// USB tasks, and must not call back into the command service. Keep the robot
-/// stopped until the call returns. timeoutMs caps the whole request, including
-/// pose adoption. Only PoseAdopted confirms completion.
+/// stopped until the call returns. timeoutMs caps admission, dispatch, and pose
+/// adoption. TimedOutBeforeDispatch confirms no write was attempted. Only
+/// PoseAdopted confirms the new pose.
 CommandResult resetTrackingAtCheckpoint(StationaryCheck stillAtCheckpoint, std::uint32_t timeoutMs);
 CommandResult setPoseAtCheckpoint(const OtosMeasurement& pose, StationaryCheck stillAtCheckpoint,
                                   std::uint32_t timeoutMs);

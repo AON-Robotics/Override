@@ -1,5 +1,6 @@
 #include "aon/coprocessor/coprocessor.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -137,7 +138,7 @@ void updateCheckpoint(std::uint64_t now) {
   }
 }
 
-// Serialize delivery and invalidation with queueing so an RX callback cannot
+// Serialize delivery and invalidation with dispatch so an RX callback cannot
 // publish an old sample after the mutation has invalidated odometry.
 void invalidateOtos() {
   if (!latestOtos) return;
@@ -187,11 +188,18 @@ std::optional<Transmission> nextTransmission() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   updateCheckpoint(nowMs());
   const auto mode = competitionMode();
-  if (autonRequest && autonRequest->competitionMode != mode) endCheckpoint();
+  const auto now = nowMs();
+  if (autonRequest && now >= autonRequest->deadlineMs) {
+    endCheckpoint(CommandOutcome::TimedOut);
+  } else if (autonRequest && autonRequest->competitionMode != mode) {
+    endCheckpoint();
+  }
   // Mark dispatch while the checkpoint is still held. The unlocked USB write
   // can block and the legacy wire protocol provides no cancellation.
-  return requests.beginTransmission(nowMs(), autonomousTestActive || competitionAutonomous(mode),
-                                    autonRequest ? autonRequest->id : 0);
+  const auto transmission = requests.beginTransmission(now, autonomousTestActive || competitionAutonomous(mode),
+                                                       autonRequest ? autonRequest->id : 0);
+  if (transmission && transmission->changesOtosFrame) invalidateOtos();
+  return transmission;
 }
 
 void transmit(void*) {
@@ -209,7 +217,7 @@ void transmit(void*) {
 }
 
 CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt,
-                         StationaryCheck stationary = nullptr, std::uint32_t timeoutMs = 0) {
+                         const AutonRequest* checkpoint = nullptr) {
   if (command == Command::SetPose && (!pose || !validSetPose(*pose))) {
     return {0, CommandOutcome::InvalidArguments};
   }
@@ -219,18 +227,24 @@ CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = 
   if (!lock) return {0, CommandOutcome::Busy};
   const bool mutation = changesCoordinates(command);
   const auto mode = competitionMode();
-  if (stationary) {
-    if (autonomousOwner != pros::c::task_get_current() || !checkpointModeActive(mode) ||
-        !stationary() || !checkpointModeActive(mode)) return {0, CommandOutcome::CheckpointEnded};
+  if (checkpoint) {
+    if (nowMs() >= checkpoint->deadlineMs) return {0, CommandOutcome::TimedOutBeforeDispatch};
+    if (autonomousOwner != pros::c::task_get_current() || !checkpointModeActive(checkpoint->competitionMode) ||
+        !checkpoint->stillAtCheckpoint() || !checkpointModeActive(checkpoint->competitionMode)) {
+      return {0, CommandOutcome::CheckpointEnded};
+    }
   } else if (mutation && (autonomousTestActive || competitionAutonomous(mode))) {
     return {0, CommandOutcome::AutonomousActive};
   }
   if (mutation && !otosHandler) return {0, CommandOutcome::Busy};
   const auto now = nowMs();
+  if (checkpoint && now >= checkpoint->deadlineMs) return {0, CommandOutcome::TimedOutBeforeDispatch};
   const auto id = requests.queue(command, now, pose);
   if (id == 0) return {0, CommandOutcome::Busy};
-  if (stationary) autonRequest = AutonRequest{id, stationary, now + timeoutMs, mode};
-  if (mutation) invalidateOtos();
+  if (checkpoint) {
+    autonRequest = *checkpoint;
+    autonRequest->id = id;
+  }
   lock.unlock();
   pros::c::task_notify(task);
   return {id, CommandOutcome::Pending};
@@ -239,8 +253,18 @@ CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = 
 CommandResult runAtCheckpoint(Command command, std::optional<OtosMeasurement> pose,
                               StationaryCheck stationary, std::uint32_t timeoutMs) {
   if (!stationary) return {CommandOutcome::InvalidArguments};
-  if (!timeoutMs) return {CommandOutcome::TimedOut};
-  const auto submission = submit(command, pose, stationary, timeoutMs);
+  constexpr std::uint64_t kPollMs = 5;
+  const AutonRequest checkpoint{0, stationary, nowMs() + timeoutMs, competitionMode()};
+  CommandSubmission submission;
+  while (true) {
+    if (nowMs() >= checkpoint.deadlineMs) return {CommandOutcome::TimedOutBeforeDispatch};
+    submission = submit(command, pose, &checkpoint);
+    if (submission.id || submission.outcome != CommandOutcome::Busy) break;
+
+    const auto now = nowMs();
+    if (now >= checkpoint.deadlineMs) return {CommandOutcome::TimedOutBeforeDispatch};
+    pros::delay(static_cast<std::uint32_t>(std::min(kPollMs, checkpoint.deadlineMs - now)));
+  }
   if (!submission.id) return {submission.outcome};
 
   while (true) {
@@ -251,7 +275,10 @@ CommandResult runAtCheckpoint(Command command, std::optional<OtosMeasurement> po
       const auto result = requests.result(submission.id, now);
       if (result.outcome != CommandOutcome::Pending) return result;
     }
-    pros::delay(5);
+    const auto now = nowMs();
+    if (now < checkpoint.deadlineMs) {
+      pros::delay(static_cast<std::uint32_t>(std::min(kPollMs, checkpoint.deadlineMs - now)));
+    }
   }
 }
 

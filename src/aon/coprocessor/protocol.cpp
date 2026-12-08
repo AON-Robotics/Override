@@ -211,12 +211,8 @@ RequestId CommandRequests::queue(Command command, std::uint64_t nowMs,
   if (frame.length == 0) return 0;
 
   lastId = id;
-  pending = PendingRequest{{id, frame}, command, nowMs, std::nullopt,
+  pending = PendingRequest{{id, frame, mutation}, command, nowMs, std::nullopt,
                            pose.value_or(OtosMeasurement{}), std::nullopt};
-  if (mutation) {
-    previousSync = otosSync;
-    otosSync = OtosSyncState::AwaitingAcknowledgment;
-  }
   return id;
 }
 
@@ -233,6 +229,10 @@ std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t now
 
   pending->sentMs = nowMs;
   writingId = pending->transmission.id;
+  if (mutation) {
+    previousSync = otosSync;
+    otosSync = OtosSyncState::AwaitingAcknowledgment;
+  }
   return pending->transmission;
 }
 
@@ -359,13 +359,13 @@ bool CommandRequests::prepareForAutonomous(std::uint64_t nowMs) {
 }
 
 void CommandRequests::complete(CommandResult result) {
-  if (changesCoordinates(pending->command)) {
+  if (!pending->sentMs && result.outcome == CommandOutcome::TimedOut) {
+    result.outcome = CommandOutcome::TimedOutBeforeDispatch;
+  }
+  if (pending->sentMs && pending->transmission.changesOtosFrame) {
     if (result.outcome == CommandOutcome::PoseAdopted) {
       otosSync = OtosSyncState::Tracking;
-    } else if (result.outcome == CommandOutcome::TimedOut || result.outcome == CommandOutcome::Disconnected) {
-      otosSync = OtosSyncState::Uncertain;
-    } else if (!pending->sentMs || (result.outcome == CommandOutcome::Rejected &&
-                                   result.error != CommandError::DuplicateRequest)) {
+    } else if (result.outcome == CommandOutcome::Rejected && result.error != CommandError::DuplicateRequest) {
       otosSync = previousSync;
     } else {
       // The sensor might have changed frames before the reply or write failed.

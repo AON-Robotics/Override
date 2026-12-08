@@ -50,6 +50,7 @@ CommandFrame encodeCommand(Command command, RequestId id,
 struct Transmission {
   RequestId id;
   CommandFrame frame;
+  bool changesOtosFrame;
 };
 
 enum class WriteResult { Written, Failed, Disconnected };
