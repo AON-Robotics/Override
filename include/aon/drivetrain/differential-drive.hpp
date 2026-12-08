@@ -49,14 +49,12 @@ class DifferentialDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
-  std::optional<UnsettledMotor> unsettledMotor(double rpmLimit) const {
-    if (const auto motor = leftMotors.unsettledMotor(rpmLimit)) return motor;
-    return rightMotors.unsettledMotor(rpmLimit);
-  }
-
-  void brake() {
-    leftMotors.brake();
-    rightMotors.brake();
+  bool brakeForCheckpoint() {
+    return Drivetrain::brakeForCheckpoint([this] {
+      const bool leftBraked = leftMotors.brake() == 1;
+      const bool rightBraked = rightMotors.brake() == 1;
+      return leftBraked && rightBraked;
+    });
   }
 
   /// @brief Goes to the target point

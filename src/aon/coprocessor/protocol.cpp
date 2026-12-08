@@ -134,7 +134,6 @@ const char* name(const CommandResult& result) {
     case CommandOutcome::PoseAdopted: return "POSE SYNCED";
     case CommandOutcome::CheckpointEnded: return "CHECKPOINT ENDED";
     case CommandOutcome::PoseMismatch: return "POSE MISMATCH";
-    case CommandOutcome::DriveNotStationary: return "DRIVE NOT STILL";
   }
   return "RESULT UNAVAILABLE";
 }
@@ -264,6 +263,9 @@ void CommandRequests::finishWrite(RequestId id, WriteResult written, std::uint64
   if (id == 0 || writingId != id) return;
 
   writingId = 0;
+  if (written == WriteResult::Written && pending && pending->transmission.id == id) {
+    pending->writeSucceeded = true;
+  }
   if (written == WriteResult::Disconnected) {
     disconnected(nowMs);
   } else if (written == WriteResult::Failed && pending && pending->transmission.id == id) {
@@ -395,6 +397,10 @@ void CommandRequests::complete(CommandResult result) {
       otosSync = OtosSyncState::Uncertain;
     }
   }
+  if (result.roundTripMs) result.stage = CommandStage::MatchedAck;
+  else if (pending->writeSucceeded) result.stage = CommandStage::Written;
+  else if (pending->sentMs) result.stage = CommandStage::Writing;
+  else result.stage = CommandStage::Queued;
   completed[nextCompletion] = {pending->transmission.id, result};
   nextCompletion = (nextCompletion + 1) % completed.size();
   pending.reset();

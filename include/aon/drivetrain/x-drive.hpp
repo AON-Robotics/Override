@@ -72,18 +72,14 @@ class XDrive : public Drivetrain {
   /// @return The RPM of the motors with respect to the front of the robot
   double getRPM() override;
 
-  std::optional<UnsettledMotor> unsettledMotor(double rpmLimit) const {
-    for (const auto* motors : {&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors}) {
-      if (const auto motor = motors->unsettledMotor(rpmLimit)) return motor;
-    }
-    return std::nullopt;
-  }
-
-  void brake() {
-    frontLeftMotors.brake();
-    frontRightMotors.brake();
-    backLeftMotors.brake();
-    backRightMotors.brake();
+  bool brakeForCheckpoint() {
+    return Drivetrain::brakeForCheckpoint([this] {
+      bool braked = true;
+      for (auto* motors : {&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors}) {
+        if (motors->brake() != 1) braked = false;
+      }
+      return braked;
+    });
   }
 
   /// @brief Goes to the target point

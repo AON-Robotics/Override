@@ -3,16 +3,22 @@
 namespace aon {
 
 void XDrive::sideways(const double &rpm, const int& delay) {
-  this->frontLeftMotors.move_velocity(rpm);
-  this->frontRightMotors.move_velocity(-rpm);
-  this->backLeftMotors.move_velocity(-rpm);
-  this->backRightMotors.move_velocity(rpm);
+  {
+    std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+    if (!motorOutputAllowed()) return;
+    this->frontLeftMotors.move_velocity(rpm);
+    this->frontRightMotors.move_velocity(-rpm);
+    this->backLeftMotors.move_velocity(-rpm);
+    this->backRightMotors.move_velocity(rpm);
+  }
   if (delay == 0) return;
   pros::delay(delay);
   this->stop();
 }
 
 void XDrive::tank(const double &left, const double &right){
+  std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+  if (!motorOutputAllowed()) return;
   this->frontLeftMotors.move_velocity(left);
   this->backLeftMotors.move_velocity(left);
   this->frontRightMotors.move_velocity(right);
@@ -39,6 +45,8 @@ void XDrive::holonomic(const double &forward, const double &sideways, const doub
     backRight = (backRight / maxVal) * MAX_RPM;
   }
 
+  std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+  if (!motorOutputAllowed()) return;
   this->frontLeftMotors.move_velocity(frontLeft);
   this->frontRightMotors.move_velocity(frontRight);
   this->backLeftMotors.move_velocity(backLeft);

@@ -18,7 +18,7 @@ enum class CommandOutcome {
   Unknown, Pending, Acknowledged, TimedOut, WriteFailed, Disconnected,
   Rejected, HardwareFailure, Busy, InvalidArguments, AutonomousActive,
   PoseAdopted, CheckpointEnded, PoseMismatch,
-  TimedOutBeforeDispatch, DriveNotStationary,
+  TimedOutBeforeDispatch,
 };
 
 enum class CommandError {
@@ -56,11 +56,15 @@ struct CommandSubmission {
   CommandOutcome outcome = CommandOutcome::Unknown;
 };
 
+enum class CommandStage { Admission, Queued, Writing, Written, MatchedAck };
+
 struct CommandResult {
   CommandOutcome outcome = CommandOutcome::Unknown;
   std::optional<std::uint32_t> roundTripMs = std::nullopt;
   std::optional<CommandError> error = std::nullopt;
   std::optional<OtosStatus> otosStatus = std::nullopt;
+  // Furthest confirmed stage when this request completed.
+  CommandStage stage = CommandStage::Admission;
 };
 
 const char* name(const CommandResult& result);

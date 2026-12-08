@@ -7,13 +7,18 @@
 #include "../controls/s-curve-profile.hpp"
 #include "../math/timer.hpp"
 #include "../controls/pure-pursuit.hpp"
+#include <atomic>
 #include <cfloat>
+#include <mutex>
 
 
 namespace aon {
 
 
 class Drivetrain {
+    std::atomic<pros::task_t> checkpointOwner{nullptr};
+    std::atomic<std::uint8_t> checkpointMode{0};
+
   public:
 
   /// @brief This struct holds the factors by which inputs will be scaled when driving during `turbo` and `!turbo` states
@@ -42,6 +47,28 @@ class Drivetrain {
   };
 
   protected:
+
+  pros::Mutex motorOutputMutex;
+
+  // Called with motorOutputMutex held. Block writes until the checkpoint is
+  // released or the competition mode transfers control away from its owner.
+  bool motorOutputAllowed() {
+    if (checkpointOwner.load() == nullptr) return true;
+    if (holdingStoppedCheckpoint()) return false;
+    invalidateStoppedCheckpoint();
+    return true;
+  }
+
+  template <typename Brake>
+  bool brakeForCheckpoint(Brake applyBrake) {
+    std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+    if (!motorOutputAllowed()) return false;
+    const auto mode = pros::competition::get_status();
+    if (!applyBrake() || pros::competition::get_status() != mode) return false;
+    checkpointMode.store(mode);
+    checkpointOwner.store(pros::c::task_get_current());
+    return true;
+  }
 
   std::unique_ptr<Odometry> odometry;
   bool turbo = false;
@@ -90,6 +117,24 @@ class Drivetrain {
   bool hasFreshOtos() { return odometry && odometry->hasFreshOtos(); }
   int getPoseSource() { return odometry ? odometry->getPoseSource() : 0; }
   bool isImuFusing() { return odometry && odometry->isImuFusing(); }
+
+  bool holdingStoppedCheckpoint() const {
+    return checkpointOwner.load() != nullptr &&
+           checkpointMode.load() == pros::competition::get_status();
+  }
+
+  bool ownsStoppedCheckpoint() const {
+    return checkpointOwner.load() == pros::c::task_get_current();
+  }
+
+  void releaseStoppedCheckpoint() {
+    auto owner = pros::c::task_get_current();
+    checkpointOwner.compare_exchange_strong(owner, nullptr);
+  }
+
+  // A new competition auton task can replace one stopped by the field while
+  // its reset call was still running.
+  void invalidateStoppedCheckpoint() { checkpointOwner.store(nullptr); }
 
   /// @return The OTOS heading, or PROS_ERR_F if odometry is unavailable or the OTOS frame is invalidated.
   double getOtosTheta() { return odometry ? odometry->getOtosDegrees() : PROS_ERR_F; }
@@ -261,6 +306,8 @@ class Drivetrain {
   /// the same
   /// @param slew The slew rate for the motors, if 0, slew rate is `inf`
   void configure(pros::MotorBrake brakeMode, pros::MotorGears gearset, double slew) {
+    std::lock_guard<pros::Mutex> lock(motorOutputMutex);
+    if (!motorOutputAllowed()) return;
     this->setBrakeMode(brakeMode);
     this->setGearset(gearset);
     this->setEncoderUnits(pros::MotorEncoderUnits::degrees);
@@ -379,11 +426,12 @@ class Drivetrain {
   /// @brief S-graph motion profile for linear movement
   /// @param dist The distance to be moved in \b inches, positive values will move forward and negative values backwards
   /// @param settle If true, robot will stop after movement, if false, it will proceed at a constant speed
-  void driveProfiled(double dist = TILE_WIDTH, bool settle = true) {
-    if (!hasFreshPose()) { stop(); return; }
+  /// @return Whether the requested distance was reached.
+  bool driveProfiled(double dist = TILE_WIDTH, bool settle = true) {
+    if (!hasFreshPose()) { stop(); return false; }
     if (dist == 0) {
       if (settle) stop();
-      return;
+      return true;
     }
 
     const int sign = dist / abs(dist);  // Direction of the movement
@@ -397,11 +445,12 @@ class Drivetrain {
     double now = pros::micros() / 1E6;
     double lastTime = now;
     
-    this->yProfile->setVelocity(this->getRPM());
+    const double startingRpm = getRPM();
+    this->yProfile->setVelocity(std::isfinite(startingRpm) ? startingRpm : 0.0);
     this->yProfile->setFinalVelocity(settle ? 0 : 100);
 
     while (traveledDist < dist) {
-      if (!hasFreshPose()) { stop(); return; }
+      if (!hasFreshPose()) { stop(); return false; }
       const Pose currentPose = odometry->getPose();
       traveledDist = (Vector().SetPosition(currentPose.x, currentPose.y) - startPos).GetMagnitude();
       double remainingDist = dist - traveledDist;
@@ -422,6 +471,7 @@ class Drivetrain {
     }
 
     if (settle) { this->stop(); }
+    return traveledDist >= dist;
   }
 
   /// @brief S-graph motion profile for linear movement
