@@ -248,7 +248,12 @@ void Odometry::acceptPose(const Pose& raw) {
     rawOrigin = continuous;
     originPending = false;
   }
-  lastPacketMs = pros::millis();
+  const std::uint32_t nowMs = pros::millis();
+  // A packet gap can cross the timeout between two update ticks.
+  if (holonomicLayout && hasPacket && nowMs - lastPacketMs > kPoseTimeoutMs) {
+    wasSparkFresh = false;
+  }
+  lastPacketMs = nowMs;
   hasPacket = true;
   pose_mutex.give();
 }
@@ -291,6 +296,7 @@ void Odometry::update() {
   const std::uint32_t nowMs = pros::millis();
   const bool trackingValid = leftValid && rightValid;
   const bool sparkFresh = hasPacket && nowMs - lastPacketMs <= kPoseTimeoutMs;
+  const bool holonomicFallback = holonomicLayout && !sparkFresh;
   bool trackingAccepted = false;
   bool motorsAccepted = false;
   bool backAccepted = false;
@@ -309,20 +315,24 @@ void Odometry::update() {
         trackHeading = (dLeft - dRight) /
                        (DISTANCE_LEFT_TRACKING_WHEEL_CENTER +
                         DISTANCE_RIGHT_TRACKING_WHEEL_CENTER) * 180.0 / M_PI;
-        if (backValid && hadBackSample &&
-            std::abs(back - previousBack) <= kMaximumWheelStepInches) {
-          backAccepted = true;
-          trackRight = back - previousBack;
-        }
       }
     }
     previousLeft = left;
     previousRight = right;
-    previousBack = back;
-    hadBackSample = backValid;
     hasTrackingSample = true;
   } else {
     hasTrackingSample = false;
+  }
+
+  if (trackingValid || holonomicLayout) {
+    if ((trackingAccepted || holonomicFallback) && backValid && hadBackSample &&
+        std::abs(back - previousBack) <= kMaximumWheelStepInches) {
+      backAccepted = true;
+      trackRight = back - previousBack;
+    }
+    previousBack = back;
+    hadBackSample = backValid;
+  } else {
     hadBackSample = false;
   }
 
@@ -347,8 +357,14 @@ void Odometry::update() {
     hasMotorSample = false;
   }
 
-  // Source selection uses accepted deltas; read-only baselines and jumps
-  // cannot supply movement or refresh the estimate. Rebase after a switch.
+  // Keep holonomic motor baselines current while OTOS owns the estimate.
+  const bool useMotorDelta = motorsAccepted && (!holonomicLayout || holonomicFallback);
+  // Left/right tracking pods measure forward travel and yaw. Holonomic
+  // fallback also needs a measured lateral delta to publish a fresh pose.
+  const bool useTrackingPosition = trackingAccepted &&
+      (!holonomicFallback || backAccepted || useMotorDelta);
+
+  // Rebase OTOS to the current pose after a source switch.
   if ((poseSource == 4 && !trackingAccepted) ||
       (poseSource == 3 && trackingAccepted)) wasSparkFresh = false;
   const bool newSpark = sparkFresh && !sparkConsumed;
@@ -373,7 +389,7 @@ void Odometry::update() {
   else if (newSpark) wasSparkFresh = true;
 
   const double fallbackDelta = trackingAccepted ? trackHeading :
-                               motorsAccepted ? motorHeading : sparkHeading;
+                               useMotorDelta ? motorHeading : sparkHeading;
   fallbackHeading += fallbackDelta;
   const double dt = lastEstimateMs ? (nowMs - lastEstimateMs) / 1000.0 : 0.02;
   const double previousHeading = currentPose.theta;
@@ -382,18 +398,18 @@ void Odometry::update() {
   imuFusing = headingFusion.usingImu();
 
   double driveX = 0, driveY = 0;
-  if (trackingAccepted || motorsAccepted) {
+  if (useTrackingPosition || useMotorDelta) {
     const double forward = trackingAccepted ? trackForward : motorForward;
-    double lateral = motorRightward;
-    if (trackingAccepted) {
-      lateral = backAccepted ? trackRight + (heading - previousHeading) * M_PI / 180.0 *
-                                             DISTANCE_BACK_TRACKING_WHEEL_CENTER : 0.0;
+    double lateral = useMotorDelta ? motorRightward : 0.0;
+    if (backAccepted) {
+      lateral = trackRight + (heading - previousHeading) * M_PI / 180.0 *
+                             DISTANCE_BACK_TRACKING_WHEEL_CENTER;
     }
     const double middleHeading = (previousHeading + heading) * M_PI / 360.0;
     driveX = forward * std::cos(middleHeading) - lateral * std::sin(middleHeading);
     driveY = forward * std::sin(middleHeading) + lateral * std::cos(middleHeading);
   }
-  if (trackingAccepted) {
+  if (useTrackingPosition) {
     currentPose.x += driveX;
     currentPose.y += driveY;
     if (sparkFresh && newSpark && !sparkRebased) {
@@ -409,25 +425,25 @@ void Odometry::update() {
     }
     poseSource = sparkFresh ? 4 : 2;
   } else if (sparkFresh) {
-    if (motorsAccepted) {
+    if (useMotorDelta) {
       currentPose.x += driveX;
       currentPose.y += driveY;
     }
     if (newSpark && !sparkRebased) {
-      const double correction = motorsAccepted ? kSparkPositionWeight : 1.0;
+      const double correction = useMotorDelta ? kSparkPositionWeight : 1.0;
       currentPose.x += correction * (sparkX + sparkOffsetX - currentPose.x);
       currentPose.y += correction * (sparkY + sparkOffsetY - currentPose.y);
     }
     poseSource = 3;
-  } else if (motorsAccepted) {
+  } else if (useMotorDelta) {
     currentPose.x += driveX;
     currentPose.y += driveY;
-    poseSource = 1;
+    poseSource = backAccepted ? 2 : 1;
   } else {
     poseSource = 0;
   }
   currentPose.theta = heading;
-  if (trackingAccepted || motorsAccepted || newSpark) lastEstimateMs = nowMs;
+  if (useTrackingPosition || useMotorDelta || newSpark) lastEstimateMs = nowMs;
 }
 Vector Odometry::gpsPosition() { return getPosition(); }
 void Odometry::debug() {
