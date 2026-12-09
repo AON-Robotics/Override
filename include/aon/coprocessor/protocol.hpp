@@ -9,12 +9,13 @@
 namespace aon::coprocessor {
 
 struct Packet {
-  enum class Type { None, Acknowledgment, Otos };
+  enum class Type { None, Acknowledgment, Otos, MockDistance };
   Type type = Type::None;
   RequestId acknowledgmentId = 0;
   std::optional<CommandError> error;
   std::optional<OtosStatus> otosStatus;
   OtosMeasurement otos{};
+  int mockCm = 0;
 };
 
 class PacketReader {

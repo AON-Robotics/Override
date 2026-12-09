@@ -100,6 +100,8 @@ CommandResult commandResult(RequestId id);
 /// recentPingAck is true for 1.5 seconds after a matched PING reply.
 LinkStatus linkStatus();
 
+std::optional<int> mockDistanceCm();
+
 using OtosHandler = void (*)(void* context, const std::optional<OtosMeasurement>& pose,
                              const std::optional<OtosMeasurement>& newOrigin);
 /// A missing pose invalidates the sample. A new origin accompanies the first

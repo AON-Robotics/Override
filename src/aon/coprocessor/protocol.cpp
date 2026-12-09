@@ -162,6 +162,18 @@ bool PacketReader::finishLine(Packet& packet) {
 
   line[lineLength] = '\0';
   if (line[0] == 'A') return parseAck({line + 2, lineLength - 2}, packet);
+  if (line[0] == 'M') {
+    int cm = 0;
+    const char* first = line + 2;
+    const char* end = line + lineLength;
+    const auto parsed = std::from_chars(first, end, cm);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || cm < 10 || cm > 19) return false;
+    packet = {};
+    packet.type = Packet::Type::MockDistance;
+    packet.mockCm = cm;
+    return true;
+  }
+
   OtosMeasurement pose;
   if (line[0] != 'O' || !parseOtos(line + 2, pose)) return false;
   packet = {Packet::Type::Otos, 0, {}, {}, pose};

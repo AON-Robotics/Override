@@ -78,6 +78,8 @@ void* otosContext = nullptr;
 std::optional<OtosMeasurement> latestOtos;
 std::uint64_t lastOtosMs = 0;
 
+std::optional<int> latestMockCm;
+std::uint64_t lastMockCmMs = 0;
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
 PoseCommandAccess poseCommandAccess() {
@@ -103,6 +105,12 @@ void receivePacket(const Packet& packet) {
     return;
   }
 
+  if (packet.type == Packet::Type::MockDistance) {
+    latestMockCm = packet.mockCm;
+    lastMockCmMs = now;
+    return;
+  }
+
   std::optional<OtosMeasurement> newOrigin;
   const auto disposition = requests.receivePose(packet.otos, now, newOrigin);
   if (disposition == PoseDisposition::Discard || (newOrigin && !otosHandler)) return;
@@ -123,6 +131,7 @@ void receive(void*) {
         std::lock_guard<pros::Mutex> lock(stateMutex);
         requests.disconnected(nowMs());
         invalidateOtos();
+        latestMockCm.reset();
       }
       pros::delay(10);
       continue;
@@ -148,7 +157,10 @@ void transmit(void*) {
     const auto written = transport.write(transmission->frame.view());
     std::lock_guard<pros::Mutex> lock(stateMutex);
     requests.finishWrite(transmission->id, written, nowMs());
-    if (written == WriteResult::Disconnected) invalidateOtos();
+    if (written == WriteResult::Disconnected) 
+      
+      invalidateOtos();
+      latestMockCm.reset();
   }
 }
 
@@ -237,7 +249,12 @@ LinkStatus linkStatus() {
   if (now - lastOtosMs <= kOtosPoseTimeoutMs) status.otosPose = latestOtos;
   return status;
 }
-
+std::optional<int> mockDistanceCm() {
+  std::lock_guard<pros::Mutex> lock(stateMutex);
+  if (!latestMockCm || nowMs() - lastMockCmMs > 300)
+    return std::nullopt;
+  return latestMockCm;
+}
 void setOtosHandler(OtosHandler handler, void* context) {
   std::lock_guard<pros::Mutex> lock(stateMutex);
   otosHandler = handler;

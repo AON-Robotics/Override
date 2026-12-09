@@ -221,9 +221,14 @@ void Gui::updatePiLink() {
   } else {
     pros::screen::print(pros::E_TEXT_SMALL, 10, 112, "%s", poseUnavailable(status.otosSync));
   }
-  pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
-                      "Keep robot still. Set pose target (in, deg)" :
-                      "Field enabled: disable robot for manual pose commands");
+  // pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
+  //                     "Keep robot still. Set pose target (in, deg)" :
+  //                     "Field enabled: disable robot for manual pose commands");
+  if (const auto cm = coprocessor::mockDistanceCm()) { 
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "Mock distance: %d cm", *cm);
+  } else {
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "Mock distance: unavailable");
+  }
 }
 
 void Gui::displayAutonMenu() {
