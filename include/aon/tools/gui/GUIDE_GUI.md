@@ -41,10 +41,24 @@ Controlled by `TESTING_AUTONOMOUS` in [constants.hpp](../../constants.hpp):
 ```
 
 `aon::gui` holds a `Gui` in competition mode and a `GuiDebug` in autonomous
-testing mode. Both provide a read-only **PI LINK** screen with separate
-indicators for TX availability, a recent PING ACK, and OTOS freshness.
+testing mode. Both provide **PI LINK** with indicators for TX availability, a
+recent PING ACK, the last command result, OTOS health, and the current OTOS pose.
 The robot starts the coprocessor at boot, before the GUI task. If TX setup
 fails, opening or reopening **PI LINK** retries it.
+
+Keep the robot still for **RESET TRACKING** and **SET POSE**. Both work standalone, including during opcontrol. With field control or a competition switch connected, disable the robot first.
+**RESET TRACKING** requests `(0, 0, 0)`. For **SET POSE**, use **−** and
+**+** to adjust X and Y in 1-inch steps and heading in 5-degree steps. X is
+forward, Y is right, and heading is clockwise. **GET STATUS** shows OTOS
+readiness and SET POSE support in any mode.
+
+The Brain drops a queued bench pose command if competition control is connected and the robot is enabled before
+dispatch. A command already sent may finish on the Pi while driver control
+runs. **POSE SYNCED** means the Brain received the matching ACK and adopted a
+fresh OTOS sample near the target. If the result leaves the frame uncertain,
+check **GET STATUS** and re-establish a known pose while disabled.
+
+For a reset inside field autonomous, see the [competition example](../../competition/README.md#resetting-otos-at-a-known-reference).
 
 | `TESTING_AUTONOMOUS` | Main Menu |
 |---|---|

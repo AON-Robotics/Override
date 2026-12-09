@@ -9,6 +9,7 @@
 #include <functional>
 #include "../../../api.h"
 #include "aon/constants.hpp"
+#include "aon/coprocessor/coprocessor.hpp"
 #include "aon/math/pose.hpp"
 #include "../function-reader.hpp"
 #include "../gui-image-generator/gui-images.hpp"
@@ -178,6 +179,15 @@ private:
   bool piTxStartupFailed = false;
   std::uint32_t lastPiPingMs = 0;
   std::uint32_t lastPiLinkRefreshMs = 0;
+  std::optional<std::uint32_t> lastPiCommandMs;
+  std::int32_t piLinkPressCount = 0;
+  bool piMutationControlsEnabled = false;
+  const char* piRequestName = nullptr;
+  coprocessor::RequestId piRequestId = 0;
+  coprocessor::CommandResult piRequestResult;
+  std::optional<coprocessor::OtosStatus> piOtosStatus;
+  std::uint32_t piStatusMs = 0;
+  coprocessor::OtosMeasurement piTargetPose{};
 };
 
 }

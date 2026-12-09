@@ -2,6 +2,7 @@
 #include "../../../../../include/aon/constants.hpp"
 #include "../../../../../include/aon/tools/gui/ui/gui-layout.hpp"
 
+#include <algorithm>
 #include <cinttypes>
 
 #include "aon/coprocessor/coprocessor.hpp"
@@ -11,6 +12,59 @@ namespace {
 
 constexpr std::uint32_t kPiPingIntervalMs = 1000;
 constexpr std::uint32_t kPiLinkRefreshMs = 100;
+constexpr std::uint32_t kPiCommandCooldownMs = 750;
+constexpr int kPiPoseControlsTop = 150;
+
+const ui::Button kResetTracking{10, 195, 157, 231, "RESET TRACKING", pros::Color::blue};
+const ui::Button kSetPose{166, 195, 313, 231, "SET POSE", pros::Color::blue};
+const ui::Button kGetStatus{322, 195, 469, 231, "GET STATUS", pros::Color::blue};
+
+struct PoseControl {
+  ui::Button minus;
+  ui::Button plus;
+  const char* label;
+  double coprocessor::OtosMeasurement::*value;
+  double step;
+  double limit;
+
+  void drawValue(const coprocessor::OtosMeasurement& target) const {
+    pros::screen::set_eraser(pros::Color::black);
+    pros::screen::erase_rect(minus.x2 + 1, minus.y1, plus.x1 - 1, minus.y2);
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_SMALL, minus.x2 + 9, minus.y1 + 11, "%s %.0f",
+                        label, target.*value);
+  }
+};
+
+const PoseControl kPoseControls[] = {
+    {{10, kPiPoseControlsTop, 42, 185, "-", pros::Color::dark_gray},
+     {125, kPiPoseControlsTop, 157, 185, "+", pros::Color::dark_gray},
+     "X", &coprocessor::OtosMeasurement::xInches, 1, 393},
+    {{166, kPiPoseControlsTop, 198, 185, "-", pros::Color::dark_gray},
+     {281, kPiPoseControlsTop, 313, 185, "+", pros::Color::dark_gray},
+     "Y", &coprocessor::OtosMeasurement::yInches, 1, 393},
+    {{322, kPiPoseControlsTop, 354, 185, "-", pros::Color::dark_gray},
+     {437, kPiPoseControlsTop, 469, 185, "+", pros::Color::dark_gray},
+     "H", &coprocessor::OtosMeasurement::headingDegrees, 5, 180},
+};
+
+void drawPiMutationButtons(bool enabled) {
+  for (auto button : {kResetTracking, kSetPose}) {
+    if (!enabled) button.bg = pros::Color::dark_gray;
+    button.draw(pros::E_TEXT_SMALL);
+  }
+}
+
+const char* poseUnavailable(coprocessor::OtosSyncState state) {
+  using coprocessor::OtosSyncState;
+  switch (state) {
+    case OtosSyncState::Tracking: return "OTOS pose unavailable";
+    case OtosSyncState::AwaitingAcknowledgment: return "OTOS paused: waiting for ACK";
+    case OtosSyncState::AwaitingPose: return "ACK OK: waiting for fresh OTOS pose";
+    case OtosSyncState::Uncertain: return "OTOS frame uncertain: inspect status and re-set pose";
+  }
+  return "OTOS pose unavailable";
+}
 
 }  // namespace
 
@@ -43,12 +97,68 @@ void Gui::openPiLink() {
   pros::screen::erase();
   backBtnGray.draw();
   pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "PI LINK");
+  constexpr char title[] = "PI LINK";
+  constexpr int titleWidth = (sizeof(title) - 1) * 12;
+  const int titleY = (backBtnGray.y1 + backBtnGray.y2 - 16) / 2;
+  pros::screen::print(pros::E_TEXT_MEDIUM, (BRAIN_SCREEN_WIDTH - titleWidth) / 2, titleY, title);
 
+  for (const auto& control : kPoseControls) {
+    control.minus.draw(pros::E_TEXT_SMALL);
+    control.plus.draw(pros::E_TEXT_SMALL);
+    control.drawValue(piTargetPose);
+  }
+  piMutationControlsEnabled = coprocessor::manualPoseCommandsAllowed();
+  drawPiMutationButtons(piMutationControlsEnabled);
+  kGetStatus.draw(pros::E_TEXT_SMALL);
+
+  piLinkPressCount = pros::screen::touch_status().press_count;
   const auto nowMs = pros::millis();
   lastPiPingMs = nowMs - kPiPingIntervalMs;
   lastPiLinkRefreshMs = nowMs - kPiLinkRefreshMs;
   updatePiLink();
+}
+
+void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
+  if ((touchStatus.touch_status != pros::E_TOUCH_PRESSED &&
+       touchStatus.touch_status != pros::E_TOUCH_HELD) ||
+      touchStatus.press_count == piLinkPressCount) return;
+  piLinkPressCount = touchStatus.press_count;
+  const int x = touchStatus.x, y = touchStatus.y;
+  if (backBtnGray.isHit(x, y)) {
+    currentScreen = MainMenu;
+    displayMainMenu();
+    return;
+  }
+  for (const auto& control : kPoseControls) {
+    const bool minus = control.minus.isHit(x, y);
+    if (minus || control.plus.isHit(x, y)) {
+      auto& value = piTargetPose.*control.value;
+      value = std::clamp(value + (minus ? -control.step : control.step),
+                         -control.limit, control.limit);
+      control.drawValue(piTargetPose);
+      return;
+    }
+  }
+
+  using namespace coprocessor;
+  if (piRequestResult.outcome == CommandOutcome::Pending) return;
+  const auto nowMs = pros::millis();
+  if (lastPiCommandMs && nowMs - *lastPiCommandMs < kPiCommandCooldownMs) return;
+
+  CommandSubmission submission;
+  if (kGetStatus.isHit(x, y)) {
+    piRequestName = "GET_STATUS";
+    submission = getStatus();
+  } else {
+    const bool reset = kResetTracking.isHit(x, y);
+    if (!reset && !kSetPose.isHit(x, y)) return;
+    piRequestName = reset ? "RESET_TRACKING" : "SET_POSE";
+    if (manualPoseCommandsAllowed()) submission = reset ? resetTracking() : setPose(piTargetPose);
+    else submission = {0, CommandOutcome::ModeNotAllowed};
+  }
+  if (submission.id) lastPiCommandMs = nowMs;
+  piRequestId = submission.id;
+  piRequestResult = {submission.outcome};
 }
 
 void Gui::updatePiLink() {
@@ -56,29 +166,64 @@ void Gui::updatePiLink() {
   if (nowMs - lastPiLinkRefreshMs < kPiLinkRefreshMs) return;
   lastPiLinkRefreshMs = nowMs;
 
-  const auto status = coprocessor::linkStatus();
-  if (status.txAvailable && nowMs - lastPiPingMs >= kPiPingIntervalMs) {
-    coprocessor::ping();
+  using namespace coprocessor;
+  if (piRequestResult.outcome == CommandOutcome::Pending) {
+    piRequestResult = commandResult(piRequestId);
+    if (piRequestResult.otosStatus) {
+      piOtosStatus = piRequestResult.otosStatus;
+      piStatusMs = nowMs;
+    }
+  }
+  const auto status = linkStatus();
+  if (status.txAvailable && piRequestResult.outcome != CommandOutcome::Pending &&
+      nowMs - lastPiPingMs >= kPiPingIntervalMs && ping() != 0) {
     lastPiPingMs = nowMs;
   }
 
-  pros::screen::set_eraser(pros::Color::black);
-  pros::screen::erase_rect(0, 48, BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 60, "TX  %s",
-                      status.txAvailable ? "Ready" : "Unavailable");
-  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 87, "Recent PING ACK  %s",
-                      status.recentPingAck ? "Yes" : "No");
-  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 114, "OTOS  %s",
-                      otosFresh && otosFresh() ? "Fresh" : "Stale");
-  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 141, "ACKs  %" PRIu32 "   Failures  %" PRIu32,
-                      status.acknowledgments, status.failures);
-  if (status.lastRoundTripMs) {
-    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 168, "Last ACK RTT  %" PRIu32 " ms",
-                        *status.lastRoundTripMs);
-  } else {
-    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 168, "Last ACK RTT  --");
+  const bool canMutate = coprocessor::manualPoseCommandsAllowed();
+  if (canMutate != piMutationControlsEnabled) {
+    piMutationControlsEnabled = canMutate;
+    drawPiMutationButtons(canMutate);
   }
+  pros::screen::set_eraser(pros::Color::black);
+  pros::screen::erase_rect(0, 48, BRAIN_SCREEN_WIDTH - 1, kPiPoseControlsTop - 1);
+  pros::screen::set_pen(pros::Color::white);
+  pros::screen::print(pros::E_TEXT_SMALL, 10, 48, "TX %s  PING ACK %s  ACKs %" PRIu32
+                      "  Err %" PRIu32, status.txAvailable ? "ready" : "down",
+                      status.recentPingAck ? "yes" : "no", status.acknowledgments, status.failures);
+  if (status.lastRoundTripMs) {
+    pros::screen::print(pros::E_TEXT_SMALL, 380, 48, "RTT %" PRIu32 " ms", *status.lastRoundTripMs);
+  }
+  if (piRequestName) {
+    if (piRequestId) {
+      pros::screen::print(pros::E_TEXT_SMALL, 10, 64, "%s #%" PRIu32 "  %s",
+                          piRequestName, piRequestId, coprocessor::name(piRequestResult));
+    } else {
+      pros::screen::print(pros::E_TEXT_SMALL, 10, 64, "%s  %s",
+                          piRequestName, coprocessor::name(piRequestResult));
+    }
+  }
+  if (piOtosStatus) {
+    const auto& otos = *piOtosStatus;
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 80, "OTOS %s  %s  SET POSE %s  (%" PRIu32 "s ago)",
+                        name(otos.health), otos.ready() ? "READY" : "NOT READY",
+                        otos.setPoseSupported ? "yes" : "no", (nowMs - piStatusMs) / 1000);
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 96, "Available %s  Init %s  %s  %s",
+                        otos.available ? "yes" : "no", otos.initialized ? "yes" : "no",
+                        name(otos.calibration), name(otos.streaming));
+  } else {
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 80, "Press GET STATUS for OTOS health");
+  }
+  if (const auto& pose = status.otosPose) {
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 112, "OTOS X %.2f  Y %.2f in  H %.2f deg  Odom %s",
+                        pose->xInches, pose->yInches, pose->headingDegrees,
+                        otosFresh && otosFresh() ? "fresh" : "stale");
+  } else {
+    pros::screen::print(pros::E_TEXT_SMALL, 10, 112, "%s", poseUnavailable(status.otosSync));
+  }
+  pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
+                      "Keep robot still. Set pose target (in, deg)" :
+                      "Field enabled: disable robot for manual pose commands");
 }
 
 void Gui::displayAutonMenu() {

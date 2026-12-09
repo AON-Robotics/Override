@@ -72,6 +72,7 @@ namespace aon {
         std::uint32_t lastPacketMs = 0;
         std::uint32_t lastEstimateMs = 0;
         bool hasPacket = false;
+        bool hasRawPose = false;
         bool originPending = true;
         bool sparkConsumed = false;
         bool hasTrackingSample = false;
@@ -101,7 +102,9 @@ namespace aon {
         std::array<std::vector<double>, 4> previousMotorRotations;
         int poseSource = 0;
 
-        void acceptPose(const Pose& raw);
+        void resetEstimate(const Pose& pose);
+        void invalidateOtos();
+        void acceptPose(const Pose& raw, const std::optional<Pose>& newOrigin);
         bool holonomicMotorDelta(double& forward, double& right, double& heading);
 
     public: 
