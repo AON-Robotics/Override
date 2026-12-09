@@ -393,6 +393,7 @@ class Drivetrain {
     const uint32_t timeoutMs = (dist / 3.0) * 1E3;
     Timer timer;
     timer.start(timeoutMs);
+    
     double dt = 0.02;                   // (s)
     double currVelocity = 0;
     double traveledDist = 0;
