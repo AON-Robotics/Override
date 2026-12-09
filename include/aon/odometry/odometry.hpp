@@ -3,9 +3,13 @@
 #ifndef AON_SENSING_ODOMETRY_HPP_
 #define AON_SENSING_ODOMETRY_HPP_
 
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <iostream>
+#include <optional>
+#include <vector>
 #include "../constants.hpp"
 #include "../../api.h"
 #if GYRO_ENABLED
@@ -49,6 +53,8 @@ namespace aon {
     };
 
     class Odometry {
+    public:
+        enum class HolonomicLayout { XDrive, Mecanum };
 
     private:
         // Reversal flags for encoders
@@ -81,11 +87,14 @@ namespace aon {
         double sparkOffsetY = 0;
         double previousSparkHeading = 0;
         double fallbackHeading = 0;
-        pros::MotorGroup* driveLeft = nullptr;
-        pros::MotorGroup* driveRight = nullptr;
+        // Left/right for differential, FL/FR/BL/BR for holonomic.
+        std::array<pros::MotorGroup*, 4> driveMotors{};
+        std::optional<HolonomicLayout> holonomicLayout;
+        std::array<std::vector<double>, 4> previousMotorRotations;
         int poseSource = 0;
 
         void acceptPose(const Pose& raw);
+        bool holonomicMotorDelta(double& forward, double& right, double& heading);
 
     public: 
         Odometry(short left, short right, short back, short gps, short gyro);
@@ -116,7 +125,11 @@ namespace aon {
         /// 0 none, 1 motor encoders, 2 tracking wheels, 3 OTOS, 4 both.
         int getPoseSource();
         void setDriveMotorGroups(pros::MotorGroup* left, pros::MotorGroup* right);
-        void resetMotorBaselines();
+        void setDriveMotorGroups(HolonomicLayout layout, pros::MotorGroup* frontLeft,
+                                 pros::MotorGroup* frontRight, pros::MotorGroup* backLeft,
+                                 pros::MotorGroup* backRight);
+        /// Serialize encoder reconfiguration and taring with motor sampling.
+        void resetMotorBaselines(const std::function<void()>& resetEncoders = {});
         bool isImuFusing();
         double getOtosDegrees();
 

@@ -1,6 +1,7 @@
 #include "../include/aon/odometry/odometry.hpp"
 
 #include <cstdlib>
+#include <mutex>
 
 #include "aon/coprocessor/coprocessor.hpp"
 
@@ -10,6 +11,8 @@ constexpr std::uint32_t kPoseTimeoutMs = 300;
 constexpr double kSparkPositionWeight = 0.5;
 constexpr double kMaximumSparkDisagreementInches = 6.0;
 constexpr double kMaximumWheelStepInches = 6.0;
+constexpr double kWheelInchesPerMotorRevolution =
+    M_PI * DRIVE_WHEEL_DIAMETER * MOTOR_TO_DRIVE_RATIO;
 
 bool rotationInches(pros::Rotation& sensor, bool reversed, double& inches) {
   const std::int32_t centidegrees = sensor.get_position();
@@ -29,6 +32,46 @@ bool motorDegrees(pros::MotorGroup* group, double& degrees) {
   }
   if (count == 0) return false;
   degrees = total / count;
+  return true;
+}
+
+double motorUnitsPerRevolution(const pros::MotorGroup& group, std::uint8_t index) {
+  switch (group.get_encoder_units(index)) {
+    case pros::MotorUnits::degrees: return 360.0;
+    case pros::MotorUnits::rotations: return 1.0;
+    case pros::MotorUnits::counts:
+      // V5 encoder ticks per output shaft revolution for each cartridge.
+      switch (group.get_gearing(index)) {
+        case pros::MotorGears::red: return 1800.0;
+        case pros::MotorGears::green: return 900.0;
+        case pros::MotorGears::blue: return 300.0;
+        default: return 0.0;
+      }
+    default: return 0.0;
+  }
+}
+
+bool holonomicWheelTravel(const pros::MotorGroup* group,
+                          std::vector<double>& previousRotations,
+                          bool hasBaseline, double& travel) {
+  if (!group || previousRotations.empty()) return false;
+  double total = 0.0;
+  for (std::uint8_t i = 0; i < previousRotations.size(); ++i) {
+    // PROS already applies the signed port's reversal to motor position.
+    const double position = group->get_position(i);
+    if (!std::isfinite(position)) return false;
+    const double unitsPerRevolution = motorUnitsPerRevolution(*group, i);
+    if (unitsPerRevolution == 0.0) return false;
+
+    const double rotations = position / unitsPerRevolution;
+    if (hasBaseline) {
+      const double step = (rotations - previousRotations[i]) * kWheelInchesPerMotorRevolution;
+      if (std::abs(step) > kMaximumWheelStepInches) return false;
+      total += step;
+    }
+    previousRotations[i] = rotations;
+  }
+  travel = total / previousRotations.size();
   return true;
 }
 
@@ -97,17 +140,53 @@ int Odometry::getPoseSource() {
 
 void Odometry::setDriveMotorGroups(pros::MotorGroup* left,
                                    pros::MotorGroup* right) {
-  pose_mutex.take(TIMEOUT_MAX);
-  driveLeft = left;
-  driveRight = right;
+  const std::lock_guard lock(pose_mutex);
+  driveMotors = {left, right};
+  holonomicLayout.reset();
   hasMotorSample = false;
-  pose_mutex.give();
 }
 
-void Odometry::resetMotorBaselines() {
-  pose_mutex.take(TIMEOUT_MAX);
+void Odometry::setDriveMotorGroups(HolonomicLayout layout, pros::MotorGroup* frontLeft,
+                                   pros::MotorGroup* frontRight, pros::MotorGroup* backLeft,
+                                   pros::MotorGroup* backRight) {
+  const std::lock_guard lock(pose_mutex);
+  driveMotors = {frontLeft, frontRight, backLeft, backRight};
+  holonomicLayout = layout;
+  for (std::size_t corner = 0; corner < driveMotors.size(); ++corner) {
+    const auto* group = driveMotors[corner];
+    const int count = group ? group->size() : 0;
+    previousMotorRotations[corner].resize(count > 0 ? count : 0);
+  }
   hasMotorSample = false;
-  pose_mutex.give();
+}
+
+void Odometry::resetMotorBaselines(const std::function<void()>& resetEncoders) {
+  const std::lock_guard lock(pose_mutex);
+  hasMotorSample = false;
+  if (resetEncoders) resetEncoders();
+}
+
+bool Odometry::holonomicMotorDelta(double& forward, double& right, double& heading) {
+  std::array<double, 4> travel{};
+  const bool hadBaseline = hasMotorSample;
+  hasMotorSample = false;
+  for (std::size_t corner = 0; corner < driveMotors.size(); ++corner) {
+    if (!holonomicWheelTravel(driveMotors[corner], previousMotorRotations[corner],
+                              hadBaseline, travel[corner])) return false;
+  }
+  hasMotorSample = true;
+  if (!hadBaseline) return false;
+
+  const auto [fl, fr, bl, br] = travel;
+  constexpr double kProjection45 = 0.7071067811865476;
+  const double projection = *holonomicLayout == HolonomicLayout::XDrive ? kProjection45 : 1.0;
+  // The yaw contribution combines half the width and half the length.
+  // XDrive projects that contribution onto the 45-degree wheel direction.
+  const double turnArm = (DRIVE_WIDTH + DRIVE_LENGTH) / 2.0 * projection;
+  forward = (fl + fr + bl + br) / (4.0 * projection);
+  right = (fl - fr - bl + br) / (4.0 * projection);
+  heading = (fl - fr + bl - br) / (4.0 * turnArm) * 180.0 / M_PI;
+  return true;
 }
 
 bool Odometry::isImuFusing() {
@@ -193,12 +272,10 @@ void Odometry::initialize() {
 }
 
 void Odometry::update() {
-  double left = 0, right = 0, back = 0, motorLeft = 0, motorRight = 0;
+  double left = 0, right = 0, back = 0;
   const bool leftValid = rotationInches(encoderLeft, leftReversed, left);
   const bool rightValid = rotationInches(encoderRight, rightReversed, right);
   const bool backValid = rotationInches(encoderBack, backReversed, back);
-  const bool motorLeftValid = motorDegrees(driveLeft, motorLeft);
-  const bool motorRightValid = motorDegrees(driveRight, motorRight);
 #if GYRO_ENABLED
   const bool calibrating = gyroscope.is_calibrating();
   const double imuRotation = calibrating ? 0.0 : gyroscope.get_rotation();
@@ -207,16 +284,18 @@ void Odometry::update() {
   const double imuRotation = 0.0;
   const bool imuValid = false;
 #endif
+  const std::lock_guard lock(pose_mutex);
+  double motorLeft = 0, motorRight = 0;
+  const bool motorLeftValid = !holonomicLayout && motorDegrees(driveMotors[0], motorLeft);
+  const bool motorRightValid = !holonomicLayout && motorDegrees(driveMotors[1], motorRight);
   const std::uint32_t nowMs = pros::millis();
-  pose_mutex.take(TIMEOUT_MAX);
   const bool trackingValid = leftValid && rightValid;
-  const bool motorsValid = motorLeftValid && motorRightValid;
   const bool sparkFresh = hasPacket && nowMs - lastPacketMs <= kPoseTimeoutMs;
   bool trackingAccepted = false;
   bool motorsAccepted = false;
   bool backAccepted = false;
   double trackForward = 0, trackRight = 0, trackHeading = 0;
-  double motorForward = 0, motorHeading = 0;
+  double motorForward = 0, motorRightward = 0, motorHeading = 0;
   double sparkX = 0, sparkY = 0, sparkHeading = 0;
 
   if (trackingValid) {
@@ -247,10 +326,11 @@ void Odometry::update() {
     hadBackSample = false;
   }
 
-  if (motorsValid) {
+  if (holonomicLayout) {
+    motorsAccepted = holonomicMotorDelta(motorForward, motorRightward, motorHeading);
+  } else if (motorLeftValid && motorRightValid) {
     if (hasMotorSample) {
-      const double inchesPerDegree = M_PI * DRIVE_WHEEL_DIAMETER *
-                                     MOTOR_TO_DRIVE_RATIO / 360.0;
+      const double inchesPerDegree = kWheelInchesPerMotorRevolution / 360.0;
       const double dLeft = (motorLeft - previousMotorLeft) * inchesPerDegree;
       const double dRight = (motorRight - previousMotorRight) * inchesPerDegree;
       if (std::abs(dLeft) <= kMaximumWheelStepInches &&
@@ -304,9 +384,11 @@ void Odometry::update() {
   double driveX = 0, driveY = 0;
   if (trackingAccepted || motorsAccepted) {
     const double forward = trackingAccepted ? trackForward : motorForward;
-    const double lateral = trackingAccepted && backAccepted ?
-        trackRight + (heading - previousHeading) * M_PI / 180.0 *
-                     DISTANCE_BACK_TRACKING_WHEEL_CENTER : 0.0;
+    double lateral = motorRightward;
+    if (trackingAccepted) {
+      lateral = backAccepted ? trackRight + (heading - previousHeading) * M_PI / 180.0 *
+                                             DISTANCE_BACK_TRACKING_WHEEL_CENTER : 0.0;
+    }
     const double middleHeading = (previousHeading + heading) * M_PI / 360.0;
     driveX = forward * std::cos(middleHeading) - lateral * std::sin(middleHeading);
     driveY = forward * std::sin(middleHeading) + lateral * std::cos(middleHeading);
@@ -346,7 +428,6 @@ void Odometry::update() {
   }
   currentPose.theta = heading;
   if (trackingAccepted || motorsAccepted || newSpark) lastEstimateMs = nowMs;
-  pose_mutex.give();
 }
 Vector Odometry::gpsPosition() { return getPosition(); }
 void Odometry::debug() {
