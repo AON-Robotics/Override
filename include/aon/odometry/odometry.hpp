@@ -87,6 +87,14 @@ namespace aon {
         double sparkOffsetY = 0;
         double previousSparkHeading = 0;
         double fallbackHeading = 0;
+        struct PendingOtosFallback {
+            Pose pose;
+            HeadingFusion headingFusion;
+            double wheelHeading;
+            bool hadGap = false;
+        };
+        std::optional<PendingOtosFallback> pendingOtosFallback;
+        std::uint32_t lastHolonomicSampleMs = 0;
         // Left/right for differential, FL/FR/BL/BR for holonomic.
         std::array<pros::MotorGroup*, 4> driveMotors{};
         std::optional<HolonomicLayout> holonomicLayout;
