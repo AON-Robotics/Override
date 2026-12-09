@@ -389,6 +389,11 @@ class Drivetrain {
     const int sign = dist / abs(dist);  // Direction of the movement
     dist = abs(dist);                   // Setting the magnitude to positive
     
+    // Timeout determined experimentally
+    const uint32_t timeoutMs = (dist / 3.0) * 1E3;
+    Timer timer;
+    timer.start(timeoutMs);
+
     double dt = 0.02;                   // (s)
     double currVelocity = 0;
     double traveledDist = 0;
@@ -400,7 +405,7 @@ class Drivetrain {
     this->yProfile->setVelocity(this->getRPM());
     this->yProfile->setFinalVelocity(settle ? 0 : 100);
 
-    while (traveledDist < dist) {
+    while (traveledDist < dist && !timer.isCompleted()) {
       if (!hasFreshPose()) { stop(); return; }
       const Pose currentPose = odometry->getPose();
       traveledDist = (Vector().SetPosition(currentPose.x, currentPose.y) - startPos).GetMagnitude();

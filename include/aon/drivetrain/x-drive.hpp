@@ -27,7 +27,13 @@ class XDrive : public Drivetrain {
         frontRightMotors(FRPorts),
         backLeftMotors(BLPorts),
         backRightMotors(BRPorts),
-        Drivetrain(pose, std::move(odometry), speedFactors, std::move(xProfile), std::move(yProfile), std::move(thetaProfile)) {}
+        Drivetrain(pose, std::move(odometry), speedFactors, std::move(xProfile), std::move(yProfile), std::move(thetaProfile)) {
+    if (this->odometry) {
+      this->odometry->setDriveMotorGroups(Odometry::HolonomicLayout::XDrive,
+                                         &frontLeftMotors, &frontRightMotors,
+                                         &backLeftMotors, &backRightMotors);
+    }
+  }
 
   /// @brief Moves all motors the same `rpm` to move sideways
   /// @param rpm The speed in which to move all motors in \b rpm (positive is right and negative is left)

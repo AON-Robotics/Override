@@ -55,15 +55,13 @@ struct Transmission {
 
 enum class WriteResult { Written, Failed, Disconnected };
 enum class PoseDisposition { Discard, Sample, NewFrame };
-enum class PoseCommandMode { Manual, Autonomous, AutonRunner };
+enum class PoseCommandMode { Manual, Autonomous };
 
 struct PoseCommandAccess {
   bool manual;
   bool autonomous;
-  bool autonRunner = false;
 
   bool allows(PoseCommandMode required) const {
-    if (required == PoseCommandMode::AutonRunner) return autonRunner;
     return required == PoseCommandMode::Manual ? manual : autonomous;
   }
 };

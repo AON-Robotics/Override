@@ -80,14 +80,11 @@ std::uint64_t lastOtosMs = 0;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
-std::atomic<pros::task_t> autonRunnerTask{nullptr};
-
 PoseCommandAccess poseCommandAccess() {
   const auto status = pros::competition::get_status();
   const bool disabled = status & COMPETITION_DISABLED;
   const bool manual = disabled || !(status & COMPETITION_CONNECTED);
-  return {manual, !disabled && bool(status & COMPETITION_AUTONOMOUS),
-          manual && autonRunnerTask.load() != nullptr};
+  return {manual, !disabled && bool(status & COMPETITION_AUTONOMOUS)};
 }
 
 // Serialize delivery and invalidation with dispatch so an RX callback cannot
@@ -182,9 +179,8 @@ CommandResult resetDuringAutonomous() {
   constexpr std::uint64_t kTimeoutMs = 500;
   constexpr std::uint64_t kPollMs = 5;
   const auto deadlineMs = nowMs() + kTimeoutMs;
-  const auto mode = autonRunnerTask.load() == pros::c::task_get_current()
-      ? PoseCommandMode::AutonRunner : PoseCommandMode::Autonomous;
-  const auto submission = submit(Command::ResetTracking, std::nullopt, mode, deadlineMs);
+  const auto submission = submit(Command::ResetTracking, std::nullopt,
+                                 PoseCommandMode::Autonomous, deadlineMs);
   if (!submission.id) return {submission.outcome};
 
   while (true) {
@@ -220,10 +216,6 @@ bool start() {
 
 RequestId sendCommand(Command command) {
   return submit(command).id;
-}
-
-void setAutonRunnerActive(bool active) {
-  autonRunnerTask.store(active ? pros::c::task_get_current() : nullptr);
 }
 
 bool manualPoseCommandsAllowed() { return poseCommandAccess().manual; }

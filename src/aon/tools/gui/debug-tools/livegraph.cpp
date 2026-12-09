@@ -1,21 +1,39 @@
 #include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 namespace aon {
 
 void GuiDebug::DisplayLiveGraph() {
-  pros::screen::set_eraser(pros::Color::black);
+  constexpr std::uint32_t background = 0x07100D, panel = 0x10231B, plot = 0x0B1813;
+  constexpr std::uint32_t grid = 0x1B342A, edge = 0x365347;
+  constexpr std::uint32_t text = 0xE2F2E9, muted = 0x8AA89A;
+  constexpr std::uint32_t accent = 0x00B281, trace = 0x2AE3A4;
+  pros::screen::set_eraser(background);
   pros::screen::erase();
-
-  // Title
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "LIVE GRAPH");
+  pros::screen::set_eraser(accent);
+  pros::screen::erase_rect(0, 0, BRAIN_SCREEN_WIDTH - 1, 1);
 
   // BACK button
-  pros::screen::set_eraser(pros::Color::dark_gray);
+  pros::screen::set_eraser(panel);
   pros::screen::erase_rect(10, 10, 90, 40);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, 20, 18, "BACK");
+  pros::screen::set_pen(accent);
+  pros::screen::draw_line(25, 20, 20, 25);
+  pros::screen::draw_line(20, 25, 25, 30);
+  pros::screen::set_pen(text);
+  pros::screen::print(pros::E_TEXT_MEDIUM, 34, 18, "BACK");
+  pros::screen::set_eraser(background);
+  pros::screen::set_pen(accent);
+  pros::screen::print(pros::E_TEXT_MEDIUM, 110, 18, "AON");
+  pros::screen::set_pen(text);
+  pros::screen::print(pros::E_TEXT_MEDIUM, 160, 18, "LIVE GRAPH");
+  pros::screen::print(pros::E_TEXT_SMALL, 390, 23, "%d/%d", graphBufferCount, GRAPH_BUFFER_SIZE);
+  pros::screen::set_pen(muted);
+  pros::screen::print(pros::E_TEXT_SMALL, 390, 9, "SAMPLES");
+  pros::screen::set_pen(edge);
+  pros::screen::draw_line(149, 18, 149, 33);
+  pros::screen::draw_line(10, 43, BRAIN_SCREEN_WIDTH - 10, 43);
 
   // Graph bounds
   const int graphX1 = 40, graphY1 = 50;
@@ -23,62 +41,82 @@ void GuiDebug::DisplayLiveGraph() {
   const int graphW = graphX2 - graphX1;
   const int graphH = graphY2 - graphY1;
 
-  // Draw axis
-  pros::screen::set_pen(pros::Color::light_gray);
+  pros::screen::set_eraser(plot);
+  pros::screen::erase_rect(graphX1, graphY1, graphX2, graphY2);
+  pros::screen::set_pen(grid);
+  for (int i = 1; i < 5; ++i) {
+    const int x = graphX1 + i * graphW / 5;
+    pros::screen::draw_line(x, graphY1, x, graphY2);
+  }
+  for (int i = 1; i < 4; ++i) {
+    const int y = graphY1 + i * graphH / 4;
+    pros::screen::draw_line(graphX1, y, graphX2, y);
+  }
+  pros::screen::set_pen(edge);
   pros::screen::draw_line(graphX1, graphY1, graphX1, graphY2); // Y axis
   pros::screen::draw_line(graphX1, graphY2, graphX2, graphY2); // X axis
 
-  // Draw grid
-  pros::screen::set_pen(pros::Color::dark_gray);
-  for (int i = 0; i <= 5; i++) {
-    int x = graphX1 + (i * graphW / 5);
-    int y = graphY2 + 3;
-    if (i > 0 && i < 5) {
-      pros::screen::draw_line(x, graphY2, x, graphY2 + 5);
+  // Draw data points
+  const double xRange = graphMaxX - graphMinX;
+  const double yRange = graphMaxY - graphMinY;
+  if (graphBufferCount > 0 && std::isfinite(xRange) && std::isfinite(yRange) &&
+      xRange > 0 && yRange > 0) {
+    pros::screen::set_pen(trace);
+    const int oldest = (graphBufferIndex + GRAPH_BUFFER_SIZE - graphBufferCount) % GRAPH_BUFFER_SIZE;
+    int screenPrevX = 0, screenPrevY = 0;
+    bool havePrevious = false;
+    for (int i = 0; i < graphBufferCount; ++i) {
+      const auto& point = graphBuffer[(oldest + i) % GRAPH_BUFFER_SIZE];
+      if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+        havePrevious = false;
+        continue;
+      }
+      const double x = std::clamp((point.x - graphMinX) / xRange, 0.0, 1.0);
+      const double y = std::clamp((point.y - graphMinY) / yRange, 0.0, 1.0);
+      const int screenCurrX = graphX1 + static_cast<int>(x * graphW);
+      const int screenCurrY = graphY2 - static_cast<int>(y * graphH);
+      if (havePrevious) {
+        pros::screen::draw_line(screenPrevX, screenPrevY, screenCurrX, screenCurrY);
+      } else {
+        pros::screen::fill_circle(screenCurrX, screenCurrY, 2);
+      }
+      screenPrevX = screenCurrX;
+      screenPrevY = screenCurrY;
+      havePrevious = true;
     }
   }
-
-  // Draw data points
-  if (graphBuffer[0].x != 0 || graphBuffer[0].y != 0) {
-    pros::screen::set_pen(pros::Color::green);
-    
-    for (int i = 1; i < GuiDebug::GRAPH_BUFFER_SIZE; i++) {
-      int prevIdx = (i - 1);
-      double prevX = graphBuffer[prevIdx].x;
-      double prevY = graphBuffer[prevIdx].y;
-      
-      double currX = graphBuffer[i].x;
-      double currY = graphBuffer[i].y;
-      
-      if (graphMaxX - graphMinX < 0.001 || graphMaxY - graphMinY < 0.001) continue;
-      
-      int screenPrevX = graphX1 + (int)((prevX - graphMinX) / (graphMaxX - graphMinX) * graphW);
-      int screenPrevY = graphY2 - (int)((prevY - graphMinY) / (graphMaxY - graphMinY) * graphH);
-      
-      int screenCurrX = graphX1 + (int)((currX - graphMinX) / (graphMaxX - graphMinX) * graphW);
-      int screenCurrY = graphY2 - (int)((currY - graphMinY) / (graphMaxY - graphMinY) * graphH);
-      
-      screenPrevX = std::max(graphX1, std::min(graphX2, screenPrevX));
-      screenPrevY = std::max(graphY1, std::min(graphY2, screenPrevY));
-      screenCurrX = std::max(graphX1, std::min(graphX2, screenCurrX));
-      screenCurrY = std::max(graphY1, std::min(graphY2, screenCurrY));
-      
-      pros::screen::draw_line(screenPrevX, screenPrevY, screenCurrX, screenCurrY);
-    }
+  if (graphBufferCount == 0) {
+    pros::screen::set_pen(muted);
+    pros::screen::print(pros::E_TEXT_SMALL, 198, 108, "No samples yet");
   }
 
   // Display axis labels
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 35, graphY1 - 5, "%.1f", graphMaxY);
-  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 35, graphY2 - 5, "%.1f", graphMinY);
+  pros::screen::set_eraser(background);
+  pros::screen::set_pen(muted);
+  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 40, graphY1 - 5, "%5.1f", graphMaxY);
+  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 40, graphY2 - 5, "%5.1f", graphMinY);
   pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 5, graphY2 + 8, "%.1f", graphMinX);
   pros::screen::print(pros::E_TEXT_SMALL, graphX2 - 20, graphY2 + 8, "%.1f", graphMaxX);
 
   // Display current values
-  pros::screen::print(pros::E_TEXT_SMALL, 40, BRAIN_SCREEN_HEIGHT - 40, "X: %.2f", 
-    graphBuffer[graphBufferIndex > 0 ? graphBufferIndex - 1 : GuiDebug::GRAPH_BUFFER_SIZE - 1].x);
-  pros::screen::print(pros::E_TEXT_SMALL, BRAIN_SCREEN_WIDTH / 2 + 20, BRAIN_SCREEN_HEIGHT - 40, "Y: %.2f", 
-    graphBuffer[graphBufferIndex > 0 ? graphBufferIndex - 1 : GuiDebug::GRAPH_BUFFER_SIZE - 1].y);
+  pros::screen::set_eraser(panel);
+  pros::screen::erase_rect(40, 205, 230, 236);
+  pros::screen::erase_rect(250, 205, 440, 236);
+  pros::screen::set_eraser(accent);
+  pros::screen::erase_rect(40, 205, 42, 236);
+  pros::screen::erase_rect(250, 205, 252, 236);
+  pros::screen::set_eraser(panel);
+  pros::screen::set_pen(text);
+  if (graphBufferCount > 0) {
+    const auto& latest = graphBuffer[(graphBufferIndex + GRAPH_BUFFER_SIZE - 1) % GRAPH_BUFFER_SIZE];
+    pros::screen::print(pros::E_TEXT_MEDIUM, 54, 212,
+      std::abs(latest.x) < 1e6 ? "X: %.2f" : "X: %.4g", latest.x);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 264, 212,
+      std::abs(latest.y) < 1e6 ? "Y: %.2f" : "Y: %.4g", latest.y);
+  } else {
+    pros::screen::print(pros::E_TEXT_MEDIUM, 54, 212, "X: --");
+    pros::screen::print(pros::E_TEXT_MEDIUM, 264, 212, "Y: --");
+  }
 }
 
 void GuiDebug::HandleLiveGraphTouch() {
