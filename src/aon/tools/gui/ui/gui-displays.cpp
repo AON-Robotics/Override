@@ -107,7 +107,7 @@ void Gui::openPiLink() {
     control.plus.draw(pros::E_TEXT_SMALL);
     control.drawValue(piTargetPose);
   }
-  piMutationControlsEnabled = pros::competition::is_disabled();
+  piMutationControlsEnabled = coprocessor::manualPoseCommandsAllowed();
   drawPiMutationButtons(piMutationControlsEnabled);
   kGetStatus.draw(pros::E_TEXT_SMALL);
 
@@ -152,9 +152,9 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
   } else {
     const bool reset = kResetTracking.isHit(x, y);
     if (!reset && !kSetPose.isHit(x, y)) return;
-    if (!pros::competition::is_disabled()) return;
     piRequestName = reset ? "RESET_TRACKING" : "SET_POSE";
-    submission = reset ? resetTracking() : setPose(piTargetPose);
+    if (manualPoseCommandsAllowed()) submission = reset ? resetTracking() : setPose(piTargetPose);
+    else submission = {0, CommandOutcome::ModeNotAllowed};
   }
   if (submission.id) lastPiCommandMs = nowMs;
   piRequestId = submission.id;
@@ -180,7 +180,7 @@ void Gui::updatePiLink() {
     lastPiPingMs = nowMs;
   }
 
-  const bool canMutate = pros::competition::is_disabled();
+  const bool canMutate = coprocessor::manualPoseCommandsAllowed();
   if (canMutate != piMutationControlsEnabled) {
     piMutationControlsEnabled = canMutate;
     drawPiMutationButtons(canMutate);
@@ -223,7 +223,7 @@ void Gui::updatePiLink() {
   }
   pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
                       "Keep robot still. Set pose target (in, deg)" :
-                      "Disable robot to reset tracking or set pose");
+                      "Field enabled: disable robot for manual pose commands");
 }
 
 void Gui::displayAutonMenu() {

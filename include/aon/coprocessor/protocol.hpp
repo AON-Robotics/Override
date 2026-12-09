@@ -55,7 +55,18 @@ struct Transmission {
 
 enum class WriteResult { Written, Failed, Disconnected };
 enum class PoseDisposition { Discard, Sample, NewFrame };
-enum class PoseCommandMode { Disabled, Autonomous, DriverControl };
+enum class PoseCommandMode { Manual, Autonomous, AutonRunner };
+
+struct PoseCommandAccess {
+  bool manual;
+  bool autonomous;
+  bool autonRunner = false;
+
+  bool allows(PoseCommandMode required) const {
+    if (required == PoseCommandMode::AutonRunner) return autonRunner;
+    return required == PoseCommandMode::Manual ? manual : autonomous;
+  }
+};
 
 // Owned by the coprocessor service. The caller serializes access.
 class CommandRequests {
@@ -63,7 +74,7 @@ class CommandRequests {
   RequestId queue(Command command, std::uint64_t nowMs, PoseCommandMode requiredMode,
                   std::optional<OtosMeasurement> pose,
                   std::optional<std::uint64_t> deadlineMs);
-  std::optional<Transmission> beginTransmission(std::uint64_t nowMs, PoseCommandMode mode);
+  std::optional<Transmission> beginTransmission(std::uint64_t nowMs, PoseCommandAccess access);
   void finishWrite(RequestId id, WriteResult written, std::uint64_t nowMs);
   void acknowledge(const Packet& packet, std::uint64_t nowMs);
   void disconnected(std::uint64_t nowMs);

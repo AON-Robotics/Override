@@ -325,7 +325,9 @@ void GuiDebug::HandleAutonRunnerTouch() {
   autonCompleted = false;
   DisplayAutonRunner();  // show orange running state
 
+  coprocessor::setAutonRunnerActive(true);
   const int result = autonomousReader->ExecuteFunction("autonomous");
+  coprocessor::setAutonRunnerActive(false);
 
   autonRunning = false;
   autonCompleted = result != -1;

@@ -80,11 +80,14 @@ std::uint64_t lastOtosMs = 0;
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
 
-PoseCommandMode poseCommandMode() {
+std::atomic<pros::task_t> autonRunnerTask{nullptr};
+
+PoseCommandAccess poseCommandAccess() {
   const auto status = pros::competition::get_status();
-  if (status & COMPETITION_DISABLED) return PoseCommandMode::Disabled;
-  if (status & COMPETITION_AUTONOMOUS) return PoseCommandMode::Autonomous;
-  return PoseCommandMode::DriverControl;
+  const bool disabled = status & COMPETITION_DISABLED;
+  const bool manual = disabled || !(status & COMPETITION_CONNECTED);
+  return {manual, !disabled && bool(status & COMPETITION_AUTONOMOUS),
+          manual && autonRunnerTask.load() != nullptr};
 }
 
 // Serialize delivery and invalidation with dispatch so an RX callback cannot
@@ -133,7 +136,7 @@ void receive(void*) {
 
 std::optional<Transmission> nextTransmission() {
   std::lock_guard<pros::Mutex> lock(stateMutex);
-  const auto transmission = requests.beginTransmission(nowMs(), poseCommandMode());
+  const auto transmission = requests.beginTransmission(nowMs(), poseCommandAccess());
   if (transmission && transmission->changesOtosFrame) invalidateOtos();
   return transmission;
 }
@@ -153,7 +156,7 @@ void transmit(void*) {
 }
 
 CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = std::nullopt,
-                         PoseCommandMode requiredMode = PoseCommandMode::Disabled,
+                         PoseCommandMode requiredMode = PoseCommandMode::Manual,
                          std::optional<std::uint64_t> deadlineMs = std::nullopt) {
   if (command == Command::SetPose && (!pose || !validSetPose(*pose))) {
     return {0, CommandOutcome::InvalidArguments};
@@ -163,7 +166,7 @@ CommandSubmission submit(Command command, std::optional<OtosMeasurement> pose = 
   std::unique_lock<pros::Mutex> lock(stateMutex, std::try_to_lock);
   if (!lock) return {0, CommandOutcome::Busy};
   if (changesCoordinates(command)) {
-    if (poseCommandMode() != requiredMode) return {0, CommandOutcome::ModeNotAllowed};
+    if (!poseCommandAccess().allows(requiredMode)) return {0, CommandOutcome::ModeNotAllowed};
     if (!otosHandler) return {0, CommandOutcome::Busy};
   }
   const auto now = nowMs();
@@ -179,8 +182,9 @@ CommandResult resetDuringAutonomous() {
   constexpr std::uint64_t kTimeoutMs = 500;
   constexpr std::uint64_t kPollMs = 5;
   const auto deadlineMs = nowMs() + kTimeoutMs;
-  const auto submission = submit(Command::ResetTracking, std::nullopt,
-                                 PoseCommandMode::Autonomous, deadlineMs);
+  const auto mode = autonRunnerTask.load() == pros::c::task_get_current()
+      ? PoseCommandMode::AutonRunner : PoseCommandMode::Autonomous;
+  const auto submission = submit(Command::ResetTracking, std::nullopt, mode, deadlineMs);
   if (!submission.id) return {submission.outcome};
 
   while (true) {
@@ -217,6 +221,12 @@ bool start() {
 RequestId sendCommand(Command command) {
   return submit(command).id;
 }
+
+void setAutonRunnerActive(bool active) {
+  autonRunnerTask.store(active ? pros::c::task_get_current() : nullptr);
+}
+
+bool manualPoseCommandsAllowed() { return poseCommandAccess().manual; }
 
 CommandSubmission resetTracking() { return submit(Command::ResetTracking); }
 CommandSubmission setPose(const OtosMeasurement& pose) { return submit(Command::SetPose, pose); }

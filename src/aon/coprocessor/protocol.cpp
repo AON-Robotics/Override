@@ -238,10 +238,10 @@ RequestId CommandRequests::queue(Command command, std::uint64_t nowMs, PoseComma
 }
 
 std::optional<Transmission> CommandRequests::beginTransmission(std::uint64_t nowMs,
-                                                               PoseCommandMode mode) {
+                                                               PoseCommandAccess access) {
   expire(nowMs);
   if (!pending || pending->sentMs) return std::nullopt;
-  if (pending->transmission.changesOtosFrame && mode != pending->requiredMode) {
+  if (pending->transmission.changesOtosFrame && !access.allows(pending->requiredMode)) {
     complete({CommandOutcome::ModeNotAllowed});
     return std::nullopt;
   }

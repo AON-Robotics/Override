@@ -46,13 +46,13 @@ recent PING ACK, the last command result, OTOS health, and the current OTOS pose
 The robot starts the coprocessor at boot, before the GUI task. If TX setup
 fails, opening or reopening **PI LINK** retries it.
 
-Disable the robot and keep it still for **RESET TRACKING** and **SET POSE**.
+Keep the robot still for **RESET TRACKING** and **SET POSE**. Both work standalone, including during opcontrol. With field control or a competition switch connected, disable the robot first.
 **RESET TRACKING** requests `(0, 0, 0)`. For **SET POSE**, use **−** and
 **+** to adjust X and Y in 1-inch steps and heading in 5-degree steps. X is
 forward, Y is right, and heading is clockwise. **GET STATUS** shows OTOS
 readiness and SET POSE support in any mode.
 
-The Brain drops a queued bench pose command if the robot is enabled before
+The Brain drops a queued bench pose command if competition control is connected and the robot is enabled before
 dispatch. A command already sent may finish on the Pi while driver control
 runs. **POSE SYNCED** means the Brain received the matching ACK and adopted a
 fresh OTOS sample near the target. If the result leaves the frame uncertain,

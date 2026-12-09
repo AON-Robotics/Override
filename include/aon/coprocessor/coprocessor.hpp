@@ -86,6 +86,8 @@ inline RequestId ping() { return sendCommand(Command::Ping); }
 
 /// Queue a bench pose command while disabled, then poll commandResult with its ID.
 /// SET_POSE uses inches forward/right and clockwise degrees.
+void setAutonRunnerActive(bool active);
+bool manualPoseCommandsAllowed();
 CommandSubmission resetTracking();
 CommandSubmission setPose(const OtosMeasurement& pose);
 /// Read OTOS status in any competition mode.
