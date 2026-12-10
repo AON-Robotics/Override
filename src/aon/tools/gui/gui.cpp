@@ -3,10 +3,10 @@
 #include "../../../../include/aon/constants.hpp"
 #include "../../../../include/aon/tools/gui/ui/gui-layout.hpp"
 
+#include <utility>
+
 namespace aon {
 
-// Owning GUI instance — type selected at compile time by TESTING_AUTONOMOUS.
-// A single std::unique_ptr<Gui> is used so no redundant reference alias is needed.
 #if TESTING_AUTONOMOUS
 std::unique_ptr<Gui> gui = std::make_unique<GuiDebug>();
 #else
@@ -161,12 +161,11 @@ void Gui::selectAutonByList(Alliance alliance, int index1Based) {
 
 void Gui::handleMainMenuTouch(
     const pros::screen_touch_status_s_t& touchStatus) {
-  // Check if AUTONS button is pressed
   if (AutonsBtn.isHit(touchStatus.x, touchStatus.y)) {
-    if (currentScreen != AutonMenu) {
-      displayAutonMenu();
-      currentScreen = AutonMenu;
-    }
+    displayAutonMenu();
+    currentScreen = AutonMenu;
+  } else if (PiLinkBtn.isHit(touchStatus.x, touchStatus.y)) {
+    openPiLink();
   }
 }
 
@@ -301,11 +300,15 @@ void Gui::mainLoop() {
         case SkillAutons:
           handleSkillsMenuTouch();
           break;
+        case PiLink:
+          handlePiLinkTouch(TouchStatus);
+          break;
         default:
           break;
       }
     }
 
+    if (currentScreen == PiLink) updatePiLink();
     pros::delay(100);
   }
 }
@@ -314,14 +317,21 @@ void Gui::mainLoop() {
 // Initialization
 // ============================================================================
 
-void Gui::initialize() {
-  std::cout << "Start" << std::endl;
+void Gui::configurePiLink(bool txReady, std::function<bool()> receiverFresh) {
+  piTxStartupFailed = !txReady;
+  otosFresh = std::move(receiverFresh);
+}
 
+void Gui::initialize() {
   pros::delay(5);
 
   currentScreen = MainMenu;
 
   displayInitializationMessage();
+  if (piTxStartupFailed) {
+    pros::screen::set_pen(pros::Color::yellow);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, 195, "Pi USB setup failed. Open PI LINK.");
+  }
 
   // Keep initialization message visible briefly before showing main menu
   pros::delay(1000);

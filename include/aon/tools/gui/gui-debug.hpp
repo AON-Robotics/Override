@@ -45,6 +45,7 @@ public:
   static constexpr int GRAPH_BUFFER_SIZE = 300;
   GraphPoint graphBuffer[GRAPH_BUFFER_SIZE] = {};
   int graphBufferIndex = 0;
+  int graphBufferCount = 0;  // number of valid samples (0..GRAPH_BUFFER_SIZE)
   double graphMinX = -10.0, graphMaxX = 10.0;
   double graphMinY = -10.0, graphMaxY = 10.0;
   bool graphAutoScale = true;
@@ -103,13 +104,10 @@ public:
 
   // Constructor
   GuiDebug() = default; // Default to use TESTING_AUTONOMOUS for conditional display
-  virtual ~GuiDebug() = default;
+  ~GuiDebug() override = default;
 
   // Override initialize to include debug setup
   virtual void initialize() override;
-
-  // Override displayMainMenu to support conditional button sizing
-  virtual void displayMainMenu() override;
 
   // Debug menu display methods (delegated to subsystems)
   void DisplayDebugMenu();

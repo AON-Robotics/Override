@@ -1,4 +1,8 @@
 #include "../../../../include/aon/tools/gui/gui-debug.hpp"
+
+#include "aon/tools/gui/ui/gui-layout.hpp"
+#include <algorithm>
+
 namespace aon {
 
 // ============================================================================
@@ -69,20 +73,24 @@ void GuiDebug::AddGraphPoint(double x, double y) {
   graphBuffer[graphBufferIndex].x = x;
   graphBuffer[graphBufferIndex].y = y;
   graphBufferIndex = (graphBufferIndex + 1) % GRAPH_BUFFER_SIZE;
+  if (graphBufferCount < GRAPH_BUFFER_SIZE) ++graphBufferCount;
   
   // Auto-scale if enabled
   if (graphAutoScale) {
     graphMinX = graphMaxX = graphBuffer[0].x;
     graphMinY = graphMaxY = graphBuffer[0].y;
-    for (int i = 0; i < GRAPH_BUFFER_SIZE; i++) {
+    for (int i = 1; i < graphBufferCount; i++) {
       if (graphBuffer[i].x < graphMinX) graphMinX = graphBuffer[i].x;
       if (graphBuffer[i].x > graphMaxX) graphMaxX = graphBuffer[i].x;
       if (graphBuffer[i].y < graphMinY) graphMinY = graphBuffer[i].y;
       if (graphBuffer[i].y > graphMaxY) graphMaxY = graphBuffer[i].y;
     }
-    // Add 10% padding
-    double xPad = (graphMaxX - graphMinX) * 0.1;
-    double yPad = (graphMaxY - graphMinY) * 0.1;
+    // Preserve 10% padding with at least one provider unit visible per axis.
+    const double minRange = 1.0;
+    const double xRange = graphMaxX - graphMinX;
+    const double yRange = graphMaxY - graphMinY;
+    double xPad = std::max(xRange * 0.1, (minRange - xRange) * 0.5);
+    double yPad = std::max(yRange * 0.1, (minRange - yRange) * 0.5);
     graphMinX -= xPad;
     graphMaxX += xPad;
     graphMinY -= yPad;
@@ -179,39 +187,12 @@ void GuiDebug::DisplayDebugMenu() {
 // ============================================================================
 
 void GuiDebug::handleMainMenuTouch(const pros::screen_touch_status_s_t& touchStatus) {
-  if (TESTING_AUTONOMOUS) {
-    // Debug mode: buttons split in half
-    // Check if the "AUTONS" button is pressed (bottom-left corner)
-    if (touchStatus.x < BRAIN_SCREEN_WIDTH / 2 && touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      if (currentScreen != AutonMenu) {
-        pros::screen::set_eraser(pros::Color::black);
-        pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT);
-
-        displayAutonMenu();
-        currentScreen = AutonMenu;
-      }
-    }
-    // Check if the "DEBUG" button is pressed (bottom-right corner)
-    else if (touchStatus.x > BRAIN_SCREEN_WIDTH / 2 && touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      pros::screen::set_eraser(pros::Color::black);
-      pros::screen::erase_rect(BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-      
-      DisplayDebugMenu();
-      currentScreen = DebugMenu;
-      pros::delay(300);
-    }
+  if (DebugBtn.isHit(touchStatus.x, touchStatus.y)) {
+    DisplayDebugMenu();
+    currentScreen = DebugMenu;
+    pros::delay(300);
   } else {
-    // Non-debug mode: autons button takes full width
-    // Check if the "AUTONS" button is pressed (full width bottom)
-    if (touchStatus.y > BRAIN_SCREEN_HEIGHT - 50) {
-      if (currentScreen != AutonMenu) {
-        pros::screen::set_eraser(pros::Color::black);
-        pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-
-        displayAutonMenu();
-        currentScreen = AutonMenu;
-      }
-    }
+    Gui::handleMainMenuTouch(touchStatus);
   }
 }
 
@@ -308,11 +289,15 @@ void GuiDebug::mainLoop() {
         case FieldMapper:
           HandleFieldMapperTouch();
           break;
+        case PiLink:
+          handlePiLinkTouch(TouchStatus);
+          break;
         default:
           break;
       }
     }
 
+    if (currentScreen == PiLink) updatePiLink();
     pros::delay(30);
 
     // Redraw only when necessary
@@ -340,10 +325,10 @@ void GuiDebug::mainLoop() {
       } else if (currentScreen == DATA) {
         DisplayDataMenu();
       } else if (currentScreen == LiveGraph) {
-        DisplayLiveGraph();
         if (graphGetX && graphGetY) {
           AddGraphPoint(graphGetX(), graphGetY());
         }
+        DisplayLiveGraph();
       } else if (currentScreen == FieldMapper) {
         if (mapGetPose && (!poseReady || poseReady())) {
           Pose p = mapGetPose();
@@ -353,48 +338,6 @@ void GuiDebug::mainLoop() {
       }
       refreshCounter = 0;
     }
-  }
-}
-
-// ============================================================================
-// Main Menu Override - Conditional Button Sizing
-// ============================================================================
-
-void GuiDebug::displayMainMenu() {
-  // Ensure the screen is cleared at the start of each display function
-  pros::screen::set_eraser(pros::Color::black);
-  pros::screen::erase();
-
-  aon::DrawAONLogo((BRAIN_SCREEN_WIDTH - 225) / 2, (BRAIN_SCREEN_HEIGHT - 225) / 4);
-
-  // Display the current selected autonomous routine at the top center
-  pros::screen::set_pen(pros::Color::white); // Default color for "NO AUTON"
-  if (selectedAutonName == "None") {
-    pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "NO AUTON");
-  } else {
-    pros::screen::set_pen(pros::Color::green);
-    pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, selectedAutonName.c_str());
-  }
-
-  if (TESTING_AUTONOMOUS) {
-    // Debug mode: split button bar in half
-    // Draw the "AUTONS" button in the bottom-left corner (half width)
-    pros::screen::set_eraser(pros::Color::green);
-    pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, 60, BRAIN_SCREEN_HEIGHT - 40, "AUTONS");
-
-    // Draw the "DEBUG" button in the bottom-right corner (half width)
-    pros::screen::set_eraser(pros::Color::gray);
-    pros::screen::erase_rect(BRAIN_SCREEN_WIDTH / 2, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, BRAIN_SCREEN_WIDTH / 2 + 70, BRAIN_SCREEN_HEIGHT - 40, "DEBUG");
-  } else {
-    // Non-debug mode: auton button takes full width
-    pros::screen::set_eraser(pros::Color::green);
-    pros::screen::erase_rect(0, BRAIN_SCREEN_HEIGHT - 50, BRAIN_SCREEN_WIDTH, BRAIN_SCREEN_HEIGHT);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_LARGE, BRAIN_SCREEN_WIDTH / 2 - 50, BRAIN_SCREEN_HEIGHT - 40, "AUTONS");
   }
 }
 

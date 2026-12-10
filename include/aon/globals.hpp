@@ -6,8 +6,10 @@
 #include "./constants.hpp"
 #include "../api.h"
 #include "pros/motors.hpp"
+#include "./coprocessor/coprocessor.hpp"
 #include "./controls/pid/pid.hpp"
 #include "./tools/vector.hpp"
+#include "./tools/gui/gui.hpp"
 #include "./drivetrain/h-drive.hpp"
 #include "./intake/intake.hpp"
 #include "./drivetrain/x-drive.hpp"
@@ -176,6 +178,11 @@ pros::Controller mainController = pros::Controller(CONTROLLER_MASTER);
 // ============================================================================
 
 namespace aon {
+
+inline void InitializeRobotServices() {
+  const bool piTxReady = coprocessor::start();
+  gui->configurePiLink(piTxReady, [] { return drivetrain.hasFreshOtos(); });
+}
 
 inline void Configure(const bool opcontrol = true) {
   // HOLD for AUTONOMOUS ||| BRAKE for OPERATOR CONTROL

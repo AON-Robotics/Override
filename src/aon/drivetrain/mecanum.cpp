@@ -57,14 +57,14 @@ void MecanumDrive::setGearset(pros::MotorGears gearset){
 }
 
 void MecanumDrive::setEncoderUnits(pros::MotorEncoderUnits units){
-  frontLeftMotors.set_encoder_units(units);
-  frontLeftMotors.tare_position();
-  frontRightMotors.set_encoder_units(units);
-  frontRightMotors.tare_position();
-  backLeftMotors.set_encoder_units(units);
-  backLeftMotors.tare_position();
-  backRightMotors.set_encoder_units(units);
-  backRightMotors.tare_position();
+  const auto resetEncoders = [this, units] {
+    for (auto* motors : {&frontLeftMotors, &frontRightMotors, &backLeftMotors, &backRightMotors}) {
+      motors->set_encoder_units(units);
+      motors->tare_position();
+    }
+  };
+  if (odometry) odometry->resetMotorBaselines(resetEncoders);
+  else resetEncoders();
 }
 
 void MecanumDrive::setSlewRate(double slew){
