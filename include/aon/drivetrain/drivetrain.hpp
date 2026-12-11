@@ -900,9 +900,13 @@ class Drivetrain {
       double y = this->yProfile->update(std::fabs(remY)) * ySign;
       double theta = this->thetaProfile->update(circumference * (std::fabs(remTheta) / 360.0)) * thetaSign;
 
-      Vector direction = Vector().SetPosition(x, y);
-      direction.SetDegrees(direction.GetDegrees() + current.theta);
-      this->holonomic(direction.GetY(), direction.GetX(), theta);
+      // Field-frame speeds -> robot frame. Odometry convention: heading 0 faces +x, +y is the robot's
+      // right at heading 0, heading grows clockwise (Odometry::update: forward = (cos h, sin h)).
+      const double h = current.theta * M_PI / 180.0;
+      const double forward  =  x * std::cos(h) + y * std::sin(h);
+      const double sideways = -x * std::sin(h) + y * std::cos(h);
+      pros::lcd::print(3, "h %.0f fwd %.0f side %.0f", current.theta, forward, sideways);   // optional diagnostic
+      this->holonomic(forward, sideways, theta);
 
       pros::delay(delay);
     }

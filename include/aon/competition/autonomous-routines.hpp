@@ -701,8 +701,9 @@ void smallBotRoutine(){
 }
 
 void blackBeard(){
-
-  drivetrain.move(18);
+  drivetrain.resetPose(0, 0, 0);
+  pros::delay(100);
+  drivetrain.goToPose(Pose(18, 0, 0));
 }
 
 void jackSparrow(){
