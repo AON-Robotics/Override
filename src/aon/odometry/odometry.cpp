@@ -199,6 +199,16 @@ bool Odometry::isImuFusing() {
   return active;
 }
 
+Odometry::HeadingSample Odometry::getHeadingSample() {
+  pose_mutex.take(TIMEOUT_MAX);
+  HeadingSample s;
+  s.degrees = currentPose.theta;
+  s.valid = imuFusing && std::isfinite(s.degrees);
+  s.stampMs = lastHeadingMs;
+  pose_mutex.give();
+  return s;
+}
+
 double Odometry::getOtosDegrees() {
   pose_mutex.take(TIMEOUT_MAX);
   const double heading = hasRawPose && !hasPacket ? PROS_ERR_F :
@@ -451,6 +461,7 @@ void Odometry::update() {
   const double heading = headingFusion.update(fallbackHeading, imuRotation,
                                               imuValid, dt);
   imuFusing = headingFusion.usingImu();
+  if (imuFusing) lastHeadingMs = nowMs;   // stamp of the latest IMU-backed heading
 
   Pose driveDelta;
   if (useTrackingPosition || useMotorDelta) {
