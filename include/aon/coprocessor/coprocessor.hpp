@@ -100,6 +100,21 @@ CommandResult commandResult(RequestId id);
 /// recentPingAck is true for 1.5 seconds after a matched PING reply.
 LinkStatus linkStatus();
 
+enum class TfLunaSensor : std::uint8_t { One = 1, Two = 2 };
+enum class TfLunaState { NotSeen, FreshValid, FreshInvalid, Stale };
+
+struct TfLunaReading {
+  TfLunaState state = TfLunaState::NotSeen;
+  // Latest distance in whole centimeters, or zero if the sample was invalid or
+  // never received. Use it only in FreshValid state.
+  std::uint16_t distanceCm = 0;
+  // Time since the Brain received the last accepted frame. Zero for NotSeen.
+  std::uint64_t ageMs = 0;
+};
+
+/// Read one sensor's latest sample without waiting for USB or another task.
+TfLunaReading tfLunaReading(TfLunaSensor sensor);
+
 using OtosHandler = void (*)(void* context, const std::optional<OtosMeasurement>& pose,
                              const std::optional<OtosMeasurement>& newOrigin);
 /// A missing pose invalidates the sample. A new origin accompanies the first

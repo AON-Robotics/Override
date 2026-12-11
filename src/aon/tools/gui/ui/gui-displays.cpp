@@ -66,6 +66,23 @@ const char* poseUnavailable(coprocessor::OtosSyncState state) {
   return "OTOS pose unavailable";
 }
 
+void drawTfLunaRow(coprocessor::TfLunaSensor sensor, int x, int y) {
+  using namespace coprocessor;
+  const auto reading = tfLunaReading(sensor);
+  const auto id = static_cast<unsigned>(sensor);
+  const char* reason = "unavailable";
+  switch (reading.state) {
+    case TfLunaState::FreshValid:
+      pros::screen::print(pros::E_TEXT_SMALL, x, y, "TF-Luna %u  %u cm", id,
+                          static_cast<unsigned>(reading.distanceCm));
+      return;
+    case TfLunaState::FreshInvalid: reason = "invalid"; break;
+    case TfLunaState::Stale: reason = "stale"; break;
+    case TfLunaState::NotSeen: break;
+  }
+  pros::screen::print(pros::E_TEXT_SMALL, x, y, "TF-Luna %u  %s", id, reason);
+}
+
 }  // namespace
 
 void Gui::displayMainMenu() {
@@ -185,8 +202,10 @@ void Gui::updatePiLink() {
     piMutationControlsEnabled = canMutate;
     drawPiMutationButtons(canMutate);
   }
+  constexpr int kTfLunaRowsLeft = 300;
   pros::screen::set_eraser(pros::Color::black);
   pros::screen::erase_rect(0, 48, BRAIN_SCREEN_WIDTH - 1, kPiPoseControlsTop - 1);
+  pros::screen::erase_rect(kTfLunaRowsLeft, 10, BRAIN_SCREEN_WIDTH - 1, 43);
   pros::screen::set_pen(pros::Color::white);
   pros::screen::print(pros::E_TEXT_SMALL, 10, 48, "TX %s  PING ACK %s  ACKs %" PRIu32
                       "  Err %" PRIu32, status.txAvailable ? "ready" : "down",
@@ -224,6 +243,9 @@ void Gui::updatePiLink() {
   pros::screen::print(pros::E_TEXT_SMALL, 10, 130, "%s", canMutate ?
                       "Keep robot still. Set pose target (in, deg)" :
                       "Field enabled: disable robot for manual pose commands");
+
+  drawTfLunaRow(TfLunaSensor::One, kTfLunaRowsLeft, 10);
+  drawTfLunaRow(TfLunaSensor::Two, kTfLunaRowsLeft, 26);
 }
 
 void Gui::displayAutonMenu() {

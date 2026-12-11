@@ -1,6 +1,7 @@
 #include "aon/coprocessor/coprocessor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -20,6 +21,19 @@ ENABLE_BANNER(false)
 
 namespace aon::coprocessor {
 namespace {
+
+// Three periods at the proposed Pi publish rate of 10 Hz per sensor.
+constexpr std::uint64_t kTfLunaTimeoutMs = 300;
+
+// Keep all fields in one lock-free snapshot so autonomous and GUI readers
+// can poll even while OTOS delivery holds stateMutex.
+struct TfLunaSample {
+  std::uint64_t receivedMs : 48;
+  std::uint64_t distanceCm : 15;
+  std::uint64_t seen : 1;
+};
+
+static_assert(std::atomic<TfLunaSample>::is_always_lock_free);
 
 bool disconnectedError(int error) {
   return error == ENODEV || error == ENXIO || error == ENOTCONN || error == EPIPE || error == EIO;
@@ -77,8 +91,11 @@ OtosHandler otosHandler = nullptr;
 void* otosContext = nullptr;
 std::optional<OtosMeasurement> latestOtos;
 std::uint64_t lastOtosMs = 0;
+std::array<std::atomic<TfLunaSample>, 2> latestTfLuna{};
 
 std::uint64_t nowMs() { return pros::c::micros() / 1000; }
+
+unsigned tfLunaIndex(TfLunaSensor sensor) { return static_cast<unsigned>(sensor) - 1; }
 
 PoseCommandAccess poseCommandAccess() {
   const auto status = pros::competition::get_status();
@@ -96,12 +113,20 @@ void invalidateOtos() {
 }
 
 void receivePacket(const Packet& packet) {
+  if (packet.type == Packet::Type::TfLuna) {
+    const auto& reading = packet.tfLuna;
+    latestTfLuna[tfLunaIndex(reading.sensor)].store({nowMs(), reading.distanceCm, true},
+                                                   std::memory_order_relaxed);
+    return;
+  }
+
   std::lock_guard<pros::Mutex> lock(stateMutex);
   const auto now = nowMs();
   if (packet.type == Packet::Type::Acknowledgment) {
     requests.acknowledge(packet, now);
     return;
   }
+  if (packet.type != Packet::Type::Otos) return;
 
   std::optional<OtosMeasurement> newOrigin;
   const auto disposition = requests.receivePose(packet.otos, now, newOrigin);
@@ -236,6 +261,20 @@ LinkStatus linkStatus() {
   status.txAvailable = transmitTask.load() != nullptr;
   if (now - lastOtosMs <= kOtosPoseTimeoutMs) status.otosPose = latestOtos;
   return status;
+}
+
+TfLunaReading tfLunaReading(TfLunaSensor sensor) {
+  const auto index = tfLunaIndex(sensor);
+  if (index >= latestTfLuna.size()) return {};
+  const auto sample = latestTfLuna[index].load(std::memory_order_relaxed);
+  if (!sample.seen) return {};
+
+  const auto ageMs = nowMs() - sample.receivedMs;
+  auto state = TfLunaState::Stale;
+  if (ageMs < kTfLunaTimeoutMs) {
+    state = sample.distanceCm ? TfLunaState::FreshValid : TfLunaState::FreshInvalid;
+  }
+  return {state, static_cast<std::uint16_t>(sample.distanceCm), ageMs};
 }
 
 void setOtosHandler(OtosHandler handler, void* context) {

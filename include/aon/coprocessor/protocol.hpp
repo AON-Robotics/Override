@@ -8,13 +8,19 @@
 
 namespace aon::coprocessor {
 
+struct TfLunaMeasurement {
+  TfLunaSensor sensor = TfLunaSensor::One;
+  std::uint16_t distanceCm = 0;  // Zero encodes an accepted invalid reading.
+};
+
 struct Packet {
-  enum class Type { None, Acknowledgment, Otos };
+  enum class Type { None, Acknowledgment, Otos, TfLuna };
   Type type = Type::None;
   RequestId acknowledgmentId = 0;
   std::optional<CommandError> error;
   std::optional<OtosStatus> otosStatus;
   OtosMeasurement otos{};
+  TfLunaMeasurement tfLuna{};
 };
 
 class PacketReader {
