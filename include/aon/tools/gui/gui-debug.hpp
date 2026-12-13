@@ -7,6 +7,10 @@
 #include <map>
 #include <string>
 #include <type_traits>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include "pros/rtos.hpp"
 
 
 namespace aon {
@@ -41,10 +45,12 @@ public:
   struct GraphPoint {
     double x;
     double y;
+    std::uint32_t timeMs = 0, segment = 0;
   };
   static constexpr int GRAPH_BUFFER_SIZE = 300;
   GraphPoint graphBuffer[GRAPH_BUFFER_SIZE] = {};
   int graphBufferIndex = 0;
+  int graphBufferCount = 0;  // number of valid samples (0..GRAPH_BUFFER_SIZE)
   double graphMinX = -10.0, graphMaxX = 10.0;
   double graphMinY = -10.0, graphMaxY = 10.0;
   bool graphAutoScale = true;
@@ -61,7 +67,7 @@ public:
   void registerResetHandler(const std::string& name, const std::function<void()>& handler) { resetHandlers[name] = handler; activeResetHandlerName = name; }
 
   // Invoke the active reset handler (no-op if not set or not found)
-  void invokeResetHandler() { auto it = resetHandlers.find(activeResetHandlerName); if (it != resetHandlers.end()) it->second(); }
+  void invokeResetHandler() override;
 
   // ── Field Mapper ──────────────────────────────────────────────────────────
 
@@ -93,7 +99,13 @@ public:
 
   // Register the pose provider (called once in globals/opcontrol setup)
   void setMapDataProvider(std::function<Pose()> getPose) override;
-  void setPoseReadyProvider(std::function<bool()> ready) override { poseReady = std::move(ready); }
+  void setPoseReadyProvider(std::function<bool()> ready) override;
+
+  // Setup only. Providers must read synchronized cached sources without I/O or sleeps.
+  bool configureDiagnosticRates(std::uint32_t graphMs, std::uint32_t mapMs,
+                                std::uint32_t renderMs);
+  // Keep map acquisition active outside DEBUG until explicitly disabled.
+  void setMapCapture(bool enabled);
 
   // Append a new pose sample; computes running distance
   void AddMapPoint(double x, double y, double theta);  // theta in degrees (matches Pose)
@@ -159,6 +171,81 @@ public:
   void AddGraphPoint(double x, double y);
 
 protected:
+  enum class SampleStatus { Waiting, Ready, Unavailable, Invalid };
+  struct SampleState {
+    SampleStatus status = SampleStatus::Waiting;
+    std::uint32_t timeMs = 0, durationMs = 0, maxIntervalMs = 0;
+    std::uint32_t missed = 0, overruns = 0, invalid = 0;
+    bool hasSample = false;
+  };
+  struct Schedule {
+    std::uint32_t period = 100, next = 0, generation = 0, segment = 0;
+    bool active = false;
+    SampleState state;
+  } graphSchedule, mapSchedule{300}, dataSchedule{300};
+  struct SampleMeta { std::uint32_t timeMs = 0, segment = 0; };
+  struct GraphSnapshot {
+    GraphPoint points[GRAPH_BUFFER_SIZE]{};
+    int count = 0, index = 0;
+    SampleState state;
+  } graphSnapshot;
+  struct MapSnapshot {
+    Pose points[MAP_BUFFER_SIZE]{};
+    SampleMeta meta[MAP_BUFFER_SIZE]{};
+    int count = 0;
+    double totalDist = 0;
+    std::uint64_t firstSerial = 0;
+    SampleState state;
+  } mapSnapshot;
+  struct DataSnapshot {
+    double values[6]{};
+    bool valid[6]{};
+    int first = 0, count = 0;
+    SampleState state;
+  } dataValues, dataSnapshot;
+  struct GraphProviders { std::function<double()> x, y; };
+  std::shared_ptr<const GraphProviders> graphProviders;
+  std::shared_ptr<const std::function<Pose()>> mapProvider;
+  std::shared_ptr<const std::function<bool()>> readyProvider;
+  pros::Mutex diagnosticMutex;
+  std::unique_ptr<pros::Task> samplerTask;
+  std::atomic<bool> initialized{false};
+  SampleMeta mapMeta[MAP_BUFFER_SIZE]{};
+  int mapBufferIndex = 0, dataFirst = 0;
+  std::uint64_t mapSerial = 0;
+  std::int64_t mapStartSerial = -1, mapEndSerial = -1;
+  std::uint32_t mapReset = 0, seenMapReset = 0, renderPeriodMs = 200;
+  std::uint32_t lastRenderUs = 0, maxRenderUs = 0;
+  bool mapCapture = false, registrationsFrozen = false, mapMarkExpired = false;
+  bool diagnosticResetting = false, readinessChecked = false, readinessValue = false;
+  std::uint32_t readinessTimeMs = 0;
+  GuiScreen diagnosticScreen = MainMenu, renderedScreen = MainMenu;
+  pros::screen_touch_status_s_t touchEvent{};
+  bool touchDown = true, repeatArmed = false, repeating = false;
+  bool touchObserved = false;
+  std::int32_t lastPressCount = 0, lastReleaseCount = 0;
+  int repeatX1 = 0, repeatY1 = 0, repeatX2 = 0, repeatY2 = 0;
+  std::uint32_t repeatAt = 0;
+
+  void selectDiagnosticScreen(GuiScreen screen);
+  void sampleDiagnostics();
+  void samplingLoop();
+  bool startDiagnosticSampling();
+  void appendGraph(double x, double y, std::uint32_t timeMs);
+  void appendMap(double x, double y, double theta, std::uint32_t timeMs);
+  void resetMapData();  // caller holds diagnosticMutex
+  void captureGraphSnapshot();
+  void captureMapSnapshot();
+  void captureDataSnapshot(int first);
+  bool mapMeasurementContinuous(int start, int end) const;
+  bool isPoseReady();
+  bool cachedPoseReady();
+  bool acceptTouch(const pros::screen_touch_status_s_t& touch);
+  void armVariableRepeat(int x1, int y1, int x2, int y2);
+  pros::screen_touch_status_s_t readTouch() override { return touchEvent; }
+  bool beginDiagnosticDraw(GuiScreen screen);
+  void drawSampleStatus(const SampleState& state, std::uint32_t period, int x, int y);
+
   // Override GUI loop to include debug screens
   virtual void mainLoop() override;
 

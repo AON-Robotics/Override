@@ -179,7 +179,7 @@ void Gui::handlePiLinkTouch(const pros::screen_touch_status_s_t& touchStatus) {
 void Gui::handleAutonMenuTouch() {
   if (currentScreen != AutonMenu) return;
 
-  pros::screen_touch_status_s_t touch = pros::screen::touch_status();
+  pros::screen_touch_status_s_t touch = readTouch();
   if (touch.touch_status <= 0) return;
 
   int x = touch.x, y = touch.y;
@@ -200,7 +200,7 @@ void Gui::handleAutonMenuTouch() {
 }
 
 void Gui::handleRedAutonMenuTouch() {
-  pros::screen_touch_status_s_t touch = pros::screen::touch_status();
+  pros::screen_touch_status_s_t touch = readTouch();
   if (touch.touch_status <= 0) return;
 
   int x = touch.x, y = touch.y;
@@ -228,7 +228,7 @@ void Gui::handleRedAutonMenuTouch() {
 }
 
 void Gui::handleBlueAutonMenuTouch() {
-  pros::screen_touch_status_s_t touch = pros::screen::touch_status();
+  pros::screen_touch_status_s_t touch = readTouch();
   if (touch.touch_status <= 0) return;
 
   int x = touch.x, y = touch.y;
@@ -256,7 +256,7 @@ void Gui::handleBlueAutonMenuTouch() {
 }
 
 void Gui::handleSkillsMenuTouch() {
-  pros::screen_touch_status_s_t touch = pros::screen::touch_status();
+  pros::screen_touch_status_s_t touch = readTouch();
   if (touch.touch_status <= 0) return;
 
   int x = touch.x, y = touch.y;
@@ -289,7 +289,7 @@ void Gui::handleSkillsMenuTouch() {
 
 void Gui::mainLoop() {
   while (true) {
-    pros::screen_touch_status_s_t TouchStatus = pros::screen::touch_status();
+    pros::screen_touch_status_s_t TouchStatus = readTouch();
     if (TouchStatus.touch_status > 0) {
       switch (currentScreen) {
         case MainMenu:

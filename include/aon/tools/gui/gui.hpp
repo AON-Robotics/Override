@@ -162,6 +162,7 @@ public:
   virtual int invokeSelectedAuton();
   
 protected:
+  virtual pros::screen_touch_status_s_t readTouch() { return pros::screen::touch_status(); }
   // Helper methods
   void applyPreselectedAuton();
   int displayInitializationMessage();

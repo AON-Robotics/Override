@@ -1,5 +1,6 @@
 #include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 #include <cmath>
+#include <algorithm>
 #include <string>
 
 namespace aon {
@@ -96,7 +97,7 @@ void GuiDebug::DisplayAutonRunner() {
   const bool hasDebugAuton = static_cast<bool>(selectedAutonInvoker);
   const bool hasNormalAuton = (selectedAuton.routine != nullptr);
   const bool hasAuton = hasDebugAuton || hasNormalAuton;
-  const bool positionReady = !poseReady || poseReady();
+  const bool positionReady = cachedPoseReady();
   const int cardX1 = 16, cardY1 = 50, cardX2 = BRAIN_SCREEN_WIDTH - 160,
             cardY2 = 145;
 
@@ -183,7 +184,7 @@ void GuiDebug::DisplayAutonRunner() {
 // ============================================================================
 
 void GuiDebug::HandleRegisteredAutonsMenuTouch() {
-  pros::screen_touch_status_s_t touch = pros::screen::touch_status();
+  pros::screen_touch_status_s_t touch = readTouch();
 
   if (touch.touch_status <= 0) return;
 
@@ -196,7 +197,7 @@ void GuiDebug::HandleRegisteredAutonsMenuTouch() {
     if (x >= backX1 && x <= backX2 && y >= backY1 && y <= backY2) {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
-      pros::delay(300);
+
       return;
     }
   }
@@ -207,7 +208,7 @@ void GuiDebug::HandleRegisteredAutonsMenuTouch() {
   if (x >= nextX1 && x <= nextX2 && y >= nextY1 && y <= nextY2) {
     DisplayAutonRunner();
     currentScreen = AutonRunner;
-    pros::delay(300);
+
     return;
   }
 
@@ -225,7 +226,7 @@ void GuiDebug::HandleRegisteredAutonsMenuTouch() {
 
       DisplayAutonRunner();
       currentScreen = AutonRunner;
-      pros::delay(300);
+
       return;
     }
     yOffset += 50;
@@ -233,7 +234,7 @@ void GuiDebug::HandleRegisteredAutonsMenuTouch() {
 }
 
 void GuiDebug::HandleAutonRunnerTouch() {
-  const auto touchStatus = pros::screen::touch_status();
+  const auto touchStatus = readTouch();
   if (touchStatus.touch_status <= 0) return;
 
   int x = touchStatus.x;
@@ -246,7 +247,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
     if (x >= backX1 && x <= backX2 && y >= backY1 && y <= backY2) {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
-      pros::delay(300);
+
       return;
     }
   }
@@ -258,7 +259,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
     if (x >= menuX1 && x <= menuX2 && y >= menuY1 && y <= menuY2) {
       displayMainMenu();
       currentScreen = MainMenu;
-      pros::delay(300);
+
       return;
     }
   }
@@ -274,7 +275,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
       previousScreen = AutonRunner;
       DisplayVariablesMenu();
       currentScreen = VARS;
-      pros::delay(300);
+
       return;
     }
   }
@@ -287,7 +288,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
     if (x >= resetX1 && x <= resetX2 && y >= resetY1 && y <= resetY2) {
       invokeResetHandler();
       DisplayAutonRunner();
-      pros::delay(300);
+
       return;
     }
   }
@@ -315,7 +316,7 @@ void GuiDebug::HandleAutonRunnerTouch() {
   bool hasAuton = (selectedAuton.routine != nullptr) ||
                   static_cast<bool>(selectedAutonInvoker);
   if (!hasAuton) return;
-  if (poseReady && !poseReady()) {
+  if (!isPoseReady()) {
     DisplayAutonRunner();
     return;
   }
@@ -325,13 +326,17 @@ void GuiDebug::HandleAutonRunnerTouch() {
   autonCompleted = false;
   DisplayAutonRunner();  // show orange running state
 
+  // Diagnostics share a lower priority; explicit autonomous execution keeps the default.
+  auto executionTask = pros::Task::current();
+  const auto guiPriority = executionTask.get_priority();
+  executionTask.set_priority(std::max<std::uint32_t>(guiPriority, TASK_PRIORITY_DEFAULT));
   const int result = autonomousReader->ExecuteFunction("autonomous");
+  executionTask.set_priority(guiPriority);
 
   autonRunning = false;
   autonCompleted = result != -1;
   DisplayAutonRunner();  // show cyan completed state
 
-  pros::delay(300);
 }
 
 }  // namespace aon

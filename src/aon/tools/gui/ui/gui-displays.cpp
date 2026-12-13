@@ -176,8 +176,6 @@ void Gui::displaySkillsMenu() {
   pros::screen::set_eraser(pros::Color::green);
   pros::screen::erase();
 
-  // Add a delay to allow the screen to load
-  pros::delay(300);
 
   // Draw BACK button
   BackBtnGreen.draw();

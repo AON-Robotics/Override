@@ -97,14 +97,9 @@ void GuiDebug::DisplayVariablesMenu() {
 }
 
 void GuiDebug::HandleVariablesMenuTouch() {
-  static uint32_t lastTouchMs = 0;
-  const auto touch = pros::screen::touch_status();
+  const auto touch = readTouch();
   if (touch.touch_status <= 0) return;
   
-  uint32_t now = pros::millis();
-  if (now - lastTouchMs < 300) {
-    return;
-  }
 
   // MENU button
   {
@@ -114,7 +109,7 @@ void GuiDebug::HandleVariablesMenuTouch() {
       displayMainMenu();
       currentScreen = MainMenu;
       variablesPage = 0;  // Reset page when leaving
-      lastTouchMs = now;
+
       return;
     }
   }
@@ -128,8 +123,9 @@ void GuiDebug::HandleVariablesMenuTouch() {
       variablesPage = 0;  // Reset page when leaving
       if (previousScreen == DebugMenu) DisplayDebugMenu();
       else if (previousScreen == AutonRunner) DisplayAutonRunner();
-      lastTouchMs = now;
-      pros::delay(300);
+      else if (previousScreen == DATA) DisplayDataMenu();
+
+
       return;
     }
   }
@@ -143,7 +139,7 @@ void GuiDebug::HandleVariablesMenuTouch() {
       if (touch.x >= prevX1 && touch.x <= prevX2 && touch.y >= prevY1 && touch.y <= prevY2) {
         variablesPage--;
         DisplayVariablesMenu();
-        lastTouchMs = now;
+
         return;
       }
     }
@@ -155,7 +151,7 @@ void GuiDebug::HandleVariablesMenuTouch() {
       if (touch.x >= nextX1 && touch.x <= nextX2 && touch.y >= nextY1 && touch.y <= nextY2) {
         variablesPage++;
         DisplayVariablesMenu();
-        lastTouchMs = now;
+
         return;
       }
     }
@@ -180,9 +176,10 @@ void GuiDebug::HandleVariablesMenuTouch() {
 
     for (auto& btn : btns) {
       if (btn.isHit(touch.x, touch.y)) {
+        armVariableRepeat(btn.x1, btn.y1, btn.x2, btn.y2);
         if (btn.onPress) btn.onPress();
         DisplayVariablesMenu();
-        lastTouchMs = now;
+
         return;
       }
     }

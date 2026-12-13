@@ -17,6 +17,7 @@ The GUI system provides six main features:
 
 - [Debug Mode Toggle](#debug-mode-toggle)
 - [Debug Pose Readiness](#debug-pose-readiness)
+- [Diagnostic Collection](#diagnostic-collection)
 - [Changing Preset Autonomous Routines](#changing-preset-autonomous-routines)
 - [Quick Start](#quick-start)
 - [Registering Test Functions](#registering-test-functions)
@@ -72,6 +73,47 @@ void initialize() {
 ```
 
 In `GuiDebug`, a callback returning `false` blocks starting the selected autonomous routine and suppresses Field Mapper pose updates. If the callback is omitted, the debug GUI does not check position readiness. Register it for position-dependent debug runs; it can be omitted for tests that do not need odometry. Drivetrain freshness checks remain independent of this GUI hook.
+
+---
+
+## Diagnostic Collection
+
+`GuiDebug` uses one persistent sampling task, separate from drawing and touch handling.
+Default periods are **100 ms** for Live Graph, **300 ms** for Field Mapper and visible
+Data rows, **200 ms** for dynamic drawing, and a **20 ms** touch polling target.
+Before `initialize()`, `GuiDebug::configureDiagnosticRates(graphMs, mapMs, renderMs)`
+accepts sampling periods of 50–1000 ms and drawing periods of 100–1000 ms. Invalid
+configuration or configuration after task startup returns `false`.
+
+Graph acquisition runs only on Live Graph and retains its latest 300 samples. Field
+Mapper acquires throughout DEBUG MENU and all its sub-screens. **KEEP REC: ON** in
+DEBUG MENU keeps map acquisition active after leaving DEBUG; OFF pauses it outside
+DEBUG. `GuiDebug::setMapCapture(bool)` provides the same control programmatically.
+The map continuously retains its latest **600** points, about three minutes at the
+default period; this is a rolling history, not an export of the entire session.
+Inactive providers are not called. Leaving a screen does not erase its history.
+
+Each graph/map sample records its actual acquisition-completion time in milliseconds.
+Missed slots are counted and skipped, never replayed. Drawing uses fixed snapshots;
+providers and drawing execute without shared-data locks. Gaps from pauses, resets,
+invalid data or missed slots are not joined or added to map distance. Measurement
+marks retain their point identity across buffer wrapping and expire when overwritten.
+CLEAR erases once per press while collection continues, including during a held press.
+
+Register Data rows before initialization. Providers must read synchronized cached
+sources, with no I/O, sleeps, unbounded lock waits or exceptions; the initial budget is
+5 ms per acquisition attempt. Captured source objects must outlive in-flight calls.
+After startup, use provider setters instead of directly modifying callbacks/buffers.
+Replacement clears the affected history to avoid mixing sources. `GuiDebug` and its
+sampling task have program lifetime; navigation never creates another task.
+
+Missing/invalid data is labeled UNAVAILABLE/INVALID; old values retain an age label.
+Data becomes STALE after `max(500 ms, 3 * sampling period)` without a valid sample.
+M/O indicate missed slots/slow calls. Acquisition age does not establish sensor
+freshness. Slow calls are measured after returning; a hung provider cannot be forcibly
+cancelled, but the GUI can still age the cached data. An explicit autonomous execution
+from AutonRunner remains synchronous; its motion execution priority is preserved and
+background map acquisition remains enabled while the routine runs.
 
 ---
 
@@ -380,7 +422,7 @@ aon::gui->setGraphDataProviders(
 ### How It Works
 
 1. `setGraphDataProviders(xFunc, yFunc)` stores the two callbacks.
-2. While the Live Graph screen is open, a new point is sampled every ~300 ms.
+2. While Live Graph is open, a new point is sampled every 100 ms by default.
 3. Up to 300 points are kept in a circular buffer; oldest data is dropped as new arrives.
 4. Axes auto-scale around the data range.
 5. Current X/Y values are shown in the corner.
@@ -426,7 +468,7 @@ aon::gui->setMapDataProvider([]() -> aon::Pose {
 ### How It Works
 
 1. `setMapDataProvider(callback)` stores the pose provider.
-2. While the Field Mapper screen is open, the pose is sampled periodically and appended to the path buffer (up to 1 000 points).
+2. Throughout DEBUG, or while KEEP REC is ON, the pose is sampled every 300 ms by default into a 600-point circular buffer.
 3. The full path is drawn in **cyan**. The most recent position shows a heading arrow.
 4. **CLEAR** erases the recorded path and resets arc state.
 
@@ -498,7 +540,7 @@ drivetrain.driveAngleOfArc(-12.5, 90.0);
 
 - Only active under `GuiDebug` (`TESTING_AUTONOMOUS true`). No-op on base `Gui`.
 - Call `setMapDataProvider()` **before** `aon::gui->initialize()`.
-- Buffer holds up to 600 points; once full, new points are dropped until **CLEAR** is pressed.
+- The buffer retains the latest 600 points and continues updating when full; **CLEAR** starts a new path.
 - Arc results use `DRIVE_WIDTH` from `constants.hpp` for Inner/Out values, so they automatically reflect whichever robot is selected via `USING_BIG_ROBOT`.
 
 ---
@@ -1083,7 +1125,7 @@ aon::gui->setGraphDataProviders(
 3. The graph displays points as they're collected (300-point circular buffer)
 4. Axes auto-scale with 10% padding
 5. Current X/Y values shown in corner
-6. Refreshes every ~300ms
+6. Samples every 100 ms and draws every 200 ms by default.
 
 ### Example
 
@@ -1118,7 +1160,7 @@ void initialize() {
 - **Any Data Source**: Use any function returning double—not limited to odometry
 - **Circular Buffer**: Stores 300 most recent points; oldest data is discarded as new arrives
 - **Auto-Scale**: Y-axis scales automatically; toggle via the display
-- **Real-Time**: Updates every ~300ms during operation
+- **Real-Time**: Samples every 100 ms while Live Graph is open; draws every 200 ms by default.
 
 ## Data Menu
 

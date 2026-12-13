@@ -38,12 +38,12 @@ static constexpr double FIELD_HALF = 6.0 * TILE_WIDTH / 2.0; // ≈ 70.866 in
 // ── Coordinate helpers ──────────────────────────────────────────────────────
 
 static int fieldToScreenX(double x) {
-  return FIELDX1 + static_cast<int>((x + FIELD_HALF) / (2.0 * FIELD_HALF) * FSIZE);
+  return FIELDX1 + static_cast<int>(std::clamp(x / (2.0 * FIELD_HALF) + 0.5, 0.0, 1.0) * FSIZE);
 }
 
 static int fieldToScreenY(double y) {
   // y increases upward on field, downward on screen → flip
-  return FIELDY2 - static_cast<int>((y + FIELD_HALF) / (2.0 * FIELD_HALF) * FSIZE);
+  return FIELDY2 - static_cast<int>(std::clamp(y / (2.0 * FIELD_HALF) + 0.5, 0.0, 1.0) * FSIZE);
 }
 
 // ── Arc computation ──────────────────────────────────────────────────────────
@@ -91,26 +91,39 @@ static void computeArc(const Pose* buf, int start, int end,
 // ============================================================================
 
 void GuiDebug::DisplayFieldMapper() {
-  pros::screen::set_eraser(pros::Color::black);
-  pros::screen::erase();
+  const bool full = beginDiagnosticDraw(FieldMapper);
+  captureMapSnapshot();
+  const auto& points = mapSnapshot.points;
+  const int count = mapSnapshot.count;
+  const double totalDist = mapSnapshot.totalDist;
+  if (full) {
+    pros::screen::set_eraser(pros::Color::black);
+    pros::screen::erase();
 
-  // Header
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, BRAIN_SCREEN_WIDTH / 2 - 55, 10, "FIELD MAPPER");
+    // Header
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_MEDIUM, BRAIN_SCREEN_WIDTH / 2 - 55, 10, "FIELD MAPPER");
 
-  // BACK button
-  const int backX1 = 10, backY1 = 6, backX2 = backX1 + 80, backY2 = backY1 + 28;
-  pros::screen::set_eraser(pros::Color::dark_gray);
-  pros::screen::erase_rect(backX1, backY1, backX2, backY2);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, backX1 + 10, backY1 + 6, "BACK");
+    // BACK button
+    const int backX1 = 10, backY1 = 6, backX2 = backX1 + 80, backY2 = backY1 + 28;
+    pros::screen::set_eraser(pros::Color::dark_gray);
+    pros::screen::erase_rect(backX1, backY1, backX2, backY2);
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_MEDIUM, backX1 + 10, backY1 + 6, "BACK");
 
-  // CLEAR button
-  const int clearX1 = BRAIN_SCREEN_WIDTH - 90, clearY1 = 6, clearX2 = BRAIN_SCREEN_WIDTH - 10, clearY2 = clearY1 + 28;
-  pros::screen::set_eraser(pros::Color::red);
-  pros::screen::erase_rect(clearX1, clearY1, clearX2, clearY2);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, clearX1 + 10, clearY1 + 6, "CLEAR");
+    // CLEAR button
+    const int clearX1 = BRAIN_SCREEN_WIDTH - 90, clearY1 = 6, clearX2 = BRAIN_SCREEN_WIDTH - 10, clearY2 = clearY1 + 28;
+    pros::screen::set_eraser(pros::Color::red);
+    pros::screen::erase_rect(clearX1, clearY1, clearX2, clearY2);
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_MEDIUM, clearX1 + 10, clearY1 + 6, "CLEAR");
+
+  } else {
+    pros::screen::set_eraser(pros::Color::black);
+    pros::screen::erase_rect(0, FIELDY1, BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1);
+    pros::screen::erase_rect(95, 24, 385, 35);
+  }
+  drawSampleStatus(mapSnapshot.state, mapSchedule.period, 100, 24);
 
   // ── Field view ────────────────────────────────────────────────────────────
   // Outer border
@@ -137,13 +150,14 @@ void GuiDebug::DisplayFieldMapper() {
   pros::screen::draw_line(ox, oy - 5, ox, oy + 5);
 
   // Path trace
-  if (mapBufferCount > 1) {
+  if (count > 1) {
     // Draw arc segment (between arcStartIndex and end) highlighted in yellow
-    for (int i = 1; i < mapBufferCount; ++i) {
-      int x0 = fieldToScreenX(mapBuffer[i - 1].x);
-      int y0 = fieldToScreenY(mapBuffer[i - 1].y);
-      int x1 = fieldToScreenX(mapBuffer[i].x);
-      int y1 = fieldToScreenY(mapBuffer[i].y);
+    for (int i = 1; i < count; ++i) {
+      if (mapSnapshot.meta[i-1].segment != mapSnapshot.meta[i].segment) continue;
+      int x0 = fieldToScreenX(points[i - 1].x);
+      int y0 = fieldToScreenY(points[i - 1].y);
+      int x1 = fieldToScreenX(points[i].x);
+      int y1 = fieldToScreenY(points[i].y);
 
       bool inArc = (arcStartIndex >= 0 && i > arcStartIndex);
       pros::screen::set_pen(inArc ? pros::Color::yellow : pros::Color::cyan);
@@ -151,9 +165,9 @@ void GuiDebug::DisplayFieldMapper() {
     }
 
     // Arc start marker (green dot)
-    if (arcStartIndex >= 0 && arcStartIndex < mapBufferCount) {
-      int ax = fieldToScreenX(mapBuffer[arcStartIndex].x);
-      int ay = fieldToScreenY(mapBuffer[arcStartIndex].y);
+    if (arcStartIndex >= 0 && arcStartIndex < count) {
+      int ax = fieldToScreenX(points[arcStartIndex].x);
+      int ay = fieldToScreenY(points[arcStartIndex].y);
       pros::screen::set_pen(pros::Color::green);
       pros::screen::draw_pixel(ax, ay);
       pros::screen::draw_pixel(ax + 1, ay);
@@ -163,8 +177,8 @@ void GuiDebug::DisplayFieldMapper() {
   }
 
   // Robot position + heading arrow (most recent point)
-  if (mapBufferCount > 0) {
-    const auto& cur = mapBuffer[mapBufferCount - 1];
+  if (count > 0) {
+    const auto& cur = points[count - 1];
     int rx = fieldToScreenX(cur.x);
     int ry = fieldToScreenY(cur.y);
 
@@ -190,10 +204,10 @@ void GuiDebug::DisplayFieldMapper() {
 
   // Current pose values (from last map point, or zeros)
   double curX = 0.0, curY = 0.0, curHdgDeg = 0.0;
-  if (mapBufferCount > 0) {
-    curX     = mapBuffer[mapBufferCount - 1].x;
-    curY     = mapBuffer[mapBufferCount - 1].y;
-    curHdgDeg = mapBuffer[mapBufferCount - 1].theta * (180.0 / M_PI);
+  if (count > 0) {
+    curX     = points[count - 1].x;
+    curY     = points[count - 1].y;
+    curHdgDeg = points[count - 1].theta * (180.0 / M_PI);
   }
 
   char buf[40];
@@ -221,7 +235,7 @@ void GuiDebug::DisplayFieldMapper() {
   pros::screen::set_pen(pros::Color::light_gray);
   pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "D:");
   pros::screen::set_pen(pros::Color::green);
-  snprintf(buf, sizeof(buf), "%.2f\"", mapTotalDist); // cumulative path distance in inches
+  snprintf(buf, sizeof(buf), "%.2f\"", totalDist); // cumulative path distance in inches
   pros::screen::print(pros::E_TEXT_SMALL, dx + 20, dy, buf);
   dy += rowH;
 
@@ -236,9 +250,9 @@ void GuiDebug::DisplayFieldMapper() {
     pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "DISPLACE:");
     dy += rowH;
 
-    if (arcStartIndex >= 0 && dispEndIndex > arcStartIndex) {
-      const auto& startPose = mapBuffer[arcStartIndex];
-      const auto& endPose   = mapBuffer[dispEndIndex];
+    if (mapMeasurementContinuous(arcStartIndex, dispEndIndex)) {
+      const auto& startPose = points[arcStartIndex];
+      const auto& endPose   = points[dispEndIndex];
       double deltaX     = endPose.x - startPose.x;
       double deltaY     = endPose.y - startPose.y;
       double deltaTheta = endPose.theta - startPose.theta;
@@ -277,7 +291,7 @@ void GuiDebug::DisplayFieldMapper() {
       dy += rowH * 3;
     } else {
       pros::screen::set_pen(COLOR_LABEL_DIM);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "-- mark start --");
+      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, mapMarkExpired ? "-- mark expired --" : "-- mark start --");
       dy += rowH * 3;
     }
   } else if (mapMode == MapMode::ARC) {
@@ -332,7 +346,7 @@ void GuiDebug::DisplayFieldMapper() {
       dy += rowH;
     } else {
       pros::screen::set_pen(COLOR_LABEL_DIM);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "ARC: --");
+      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, mapMarkExpired ? "ARC: mark expired" : "ARC: --");
       dy += rowH * 4;
     }
   } else {
@@ -395,8 +409,11 @@ void GuiDebug::DisplayFieldMapper() {
 // ============================================================================
 
 void GuiDebug::HandleFieldMapperTouch() {
-  const auto touch = pros::screen::touch_status();
+  const auto touch = readTouch();
   if (touch.touch_status <= 0) return;
+  captureMapSnapshot();
+  const auto& points = mapSnapshot.points;
+  const int count = mapSnapshot.count;
 
   int x = touch.x;
   int y = touch.y;
@@ -407,7 +424,7 @@ void GuiDebug::HandleFieldMapperTouch() {
     if (x >= backX1 && x <= backX2 && y >= backY1 && y <= backY2) {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
-      pros::delay(300);
+
       return;
     }
   }
@@ -419,7 +436,7 @@ void GuiDebug::HandleFieldMapperTouch() {
     if (x >= clearX1 && x <= clearX2 && y >= clearY1 && y <= clearY2) {
       ClearMapPath();
       DisplayFieldMapper();
-      pros::delay(300);
+
       return;
     }
   }
@@ -438,19 +455,26 @@ void GuiDebug::HandleFieldMapperTouch() {
         // Enter DISPLACEMENT mode
         mapMode = MapMode::DISPLACEMENT;
         arcStartIndex = -1;
+        mapStartSerial = mapEndSerial = -1;
         dispEndIndex  = -1;
       } else if (mapMode == MapMode::DISPLACEMENT) {
         // MARK START
-        arcStartIndex = (mapBufferCount > 0) ? mapBufferCount - 1 : 0;
+        arcStartIndex = count - 1;
+        mapMarkExpired = false;
+        mapStartSerial = count ? static_cast<std::int64_t>(mapSnapshot.firstSerial + arcStartIndex) : -1;
+        mapEndSerial = -1;
         dispEndIndex  = -1;
       } else if (mapMode == MapMode::ARC) {
         // MARK START
-        arcStartIndex = (mapBufferCount > 0) ? mapBufferCount - 1 : 0;
+        arcStartIndex = count - 1;
+        mapMarkExpired = false;
+        mapStartSerial = count ? static_cast<std::int64_t>(mapSnapshot.firstSerial + arcStartIndex) : -1;
+        mapEndSerial = -1;
         arcMeasured   = false;
         arcResult     = {};
       }
       DisplayFieldMapper();
-      pros::delay(300);
+
       return;
     }
 
@@ -459,22 +483,24 @@ void GuiDebug::HandleFieldMapperTouch() {
         // Enter ARC mode
         mapMode = MapMode::ARC;
         arcStartIndex = -1;
+        mapStartSerial = mapEndSerial = -1;
         arcMeasured   = false;
         arcResult     = {};
       } else if (mapMode == MapMode::DISPLACEMENT) {
         // MARK END for displacement
-        if (arcStartIndex >= 0 && mapBufferCount > arcStartIndex) {
-          dispEndIndex = mapBufferCount - 1;
+        if (mapMeasurementContinuous(arcStartIndex, count - 1)) {
+          dispEndIndex = count - 1;
+          mapEndSerial = static_cast<std::int64_t>(mapSnapshot.firstSerial + dispEndIndex);
         }
       } else if (mapMode == MapMode::ARC) {
         // MARK END — compute arc
-        if (arcStartIndex >= 0 && mapBufferCount > arcStartIndex + 1) {
-          computeArc(mapBuffer, arcStartIndex, mapBufferCount - 1, arcResult);
+        if (mapMeasurementContinuous(arcStartIndex, count - 1)) {
+          computeArc(points, arcStartIndex, count - 1, arcResult);
           arcMeasured = arcResult.valid;
         }
       }
       DisplayFieldMapper();
-      pros::delay(300);
+
       return;
     }
   }

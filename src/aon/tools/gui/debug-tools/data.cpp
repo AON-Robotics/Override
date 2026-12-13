@@ -7,6 +7,7 @@ static int dataPage = 0;
 static constexpr int DATA_PER_PAGE = 6;
 
 void GuiDebug::DisplayDataMenu() {
+  beginDiagnosticDraw(DATA);
   pros::screen::set_eraser(pros::Color::black);
   pros::screen::erase();
 
@@ -37,7 +38,7 @@ void GuiDebug::DisplayDataMenu() {
   pros::screen::set_pen(pros::Color::white);
   pros::screen::print(pros::E_TEXT_MEDIUM, resetX1 + 6, resetY1 + 6, "RESET");
 
-  if (dataEntries.empty() && dataRegister) dataRegister();
+  if (dataEntries.empty() && dataRegister && !registrationsFrozen) dataRegister();
 
   if (dataEntries.empty()) {
     pros::screen::set_pen(pros::Color::white);
@@ -59,6 +60,9 @@ void GuiDebug::DisplayDataMenu() {
   int startIdx = dataPage * DATA_PER_PAGE;
   int endIdx = std::min(startIdx + DATA_PER_PAGE, (int)dataEntries.size());
 
+  captureDataSnapshot(startIdx);
+  drawSampleStatus(dataSnapshot.state, dataSchedule.period, 205, 50);
+
   // Page indicator
   if (totalPages > 1) {
     pros::screen::set_pen(pros::Color::light_gray);
@@ -71,13 +75,16 @@ void GuiDebug::DisplayDataMenu() {
   int y = 70; // Adjusted to avoid overlap with total entries text
   for (int i = startIdx; i < endIdx; ++i) {
     const auto& entry = dataEntries[i];
-    double value = entry.getter ? entry.getter() : 0.0;
+    const int row = i - startIdx;
+    const bool valid = row < dataSnapshot.count && dataSnapshot.valid[row];
+    const double value = dataSnapshot.values[row];
 
     // Build display strings via snprintf (matches VariableAdjuster pattern)
     char nameStr[64];
     char valueStr[32];
     snprintf(nameStr, sizeof(nameStr), "%s:", entry.name.c_str());
-    snprintf(valueStr, sizeof(valueStr), "%.3f", value);
+    if (valid) snprintf(valueStr, sizeof(valueStr), "%.3f", value);
+    else snprintf(valueStr, sizeof(valueStr), "--");
 
     pros::screen::set_pen(pros::Color::white);
     pros::screen::print(pros::E_TEXT_MEDIUM, 20, y, nameStr);
@@ -109,12 +116,9 @@ void GuiDebug::DisplayDataMenu() {
 }
 
 void GuiDebug::HandleDataMenuTouch() {
-  static uint32_t lastTouchMs = 0;
-  const auto touch = pros::screen::touch_status();
+  const auto touch = readTouch();
   if (touch.touch_status <= 0) return;
 
-  uint32_t now = pros::millis();
-  if (now - lastTouchMs < 300) return;
 
   int x = touch.x;
   int y = touch.y;
@@ -126,8 +130,8 @@ void GuiDebug::HandleDataMenuTouch() {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
       dataPage = 0;
-      lastTouchMs = now + 300; // Add extra delay to prevent double-click
-      pros::delay(300);
+
+
       return;
     }
   }
@@ -143,7 +147,7 @@ void GuiDebug::HandleDataMenuTouch() {
       previousScreen = DATA;
       DisplayVariablesMenu();
       currentScreen = VARS;
-      lastTouchMs = now;
+
       return;
     }
   }
@@ -157,7 +161,7 @@ void GuiDebug::HandleDataMenuTouch() {
       invokeResetHandler();
 
       DisplayDataMenu();
-      lastTouchMs = now;
+
       return;
     }
   }
@@ -172,7 +176,7 @@ void GuiDebug::HandleDataMenuTouch() {
       if (x >= prevX1 && x <= prevX2 && y >= prevY1 && y <= prevY2) {
         dataPage--;
         DisplayDataMenu();
-        lastTouchMs = now;
+
         return;
       }
     }
@@ -184,7 +188,7 @@ void GuiDebug::HandleDataMenuTouch() {
       if (x >= nextX1 && x <= nextX2 && y >= nextY1 && y <= nextY2) {
         dataPage++;
         DisplayDataMenu();
-        lastTouchMs = now;
+
         return;
       }
     }
