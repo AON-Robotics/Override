@@ -203,9 +203,13 @@ void GuiDebug::sampleDiagnostics() {
       generation = schedule.generation;
       deadline = schedule.next;
       period = schedule.period;
-      graph = graphProviders; pose = mapProvider; ready = readyProvider;
-      first = dataFirst;
-      count = std::min(6, std::max(0, static_cast<int>(dataEntries.size()) - first));
+      // Keep only this sample's providers alive while calling them outside the lock.
+      if (kind == 0) graph = graphProviders;
+      else if (kind == 1) { pose = mapProvider; ready = readyProvider; }
+      else {
+        first = dataFirst;
+        count = std::min(6, std::max(0, static_cast<int>(dataEntries.size()) - first));
+      }
     }
     const auto started = pros::millis();
     bool available = false;
@@ -229,6 +233,7 @@ void GuiDebug::sampleDiagnostics() {
     }
     const auto completed = pros::millis();
     std::lock_guard<pros::Mutex> lock(diagnosticMutex);
+    // A clear, source change or pause makes an in-flight result obsolete.
     if (generation != schedule.generation || !schedule.active) continue;
     if (kind == 1) {
       readinessChecked = true;
@@ -280,7 +285,9 @@ bool GuiDebug::startDiagnosticSampling() {
 
 void GuiDebug::captureGraphSnapshot() {
   std::lock_guard<pros::Mutex> lock(diagnosticMutex);
-  std::copy_n(graphBuffer, graphBufferCount, graphSnapshot.points);
+  // Refresh status every time; unchanged history does not need another copy.
+  if (graphSnapshot.revision != graphRevision)
+    std::copy_n(graphBuffer, graphBufferCount, graphSnapshot.points);
   graphSnapshot.count = graphBufferCount;
   graphSnapshot.index = graphBufferIndex;
   graphSnapshot.state = graphSchedule.state;
@@ -295,12 +302,14 @@ void GuiDebug::captureMapSnapshot() {
     mapSnapshot.firstSerial = mapSerial - mapBufferCount;
     mapSnapshot.totalDist = mapTotalDist;
     mapSnapshot.state = mapSchedule.state;
-    mapSnapshot.revision = mapRevision;
     mapSnapshot.reset = mapReset;
-    for (int i = 0; i < mapBufferCount; ++i) {
-      const int index = (mapBufferIndex + MAP_BUFFER_SIZE - mapBufferCount + i) % MAP_BUFFER_SIZE;
-      mapSnapshot.points[i] = mapBuffer[index];
-      mapSnapshot.meta[i] = mapMeta[index];
+    if (mapSnapshot.revision != mapRevision) {
+      for (int i = 0; i < mapBufferCount; ++i) {
+        const int index = (mapBufferIndex + MAP_BUFFER_SIZE - mapBufferCount + i) % MAP_BUFFER_SIZE;
+        mapSnapshot.points[i] = mapBuffer[index];
+        mapSnapshot.meta[i] = mapMeta[index];
+      }
+      mapSnapshot.revision = mapRevision;
     }
     if (seenMapReset != mapReset) {
       seenMapReset = mapReset;
@@ -649,13 +658,10 @@ void GuiDebug::mainLoop() {
     if (currentScreen == PiLink) updatePiLink();
     const auto now = pros::millis();
     if (static_cast<std::int32_t>(now - renderAt) >= 0) {
-      const auto started = pros::micros();
       if (currentScreen == LiveGraph) DisplayLiveGraph();
       else if (currentScreen == FieldMapper) DisplayFieldMapper();
       else if (currentScreen == DATA) DisplayDataMenu();
       else if (currentScreen == AutonRunner) DisplayAutonRunner();
-      lastRenderUs = static_cast<std::uint32_t>(pros::micros() - started);
-      maxRenderUs = std::max(maxRenderUs, lastRenderUs);
       renderAt = pros::millis() + renderPeriodMs;
     }
     pros::delay(20);

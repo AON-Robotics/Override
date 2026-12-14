@@ -43,12 +43,6 @@ static const ui::Button mapBack{10, 7, 84, 37, "BACK",
 static const ui::Button mapClear{390, 7, 470, 37, "CLEAR",
     static_cast<pros::Color>(COLOR_BG), static_cast<pros::Color>(COLOR_DANGER)};
 
-static void drawMapButton(const ui::Button& button, uint32_t border) {
-  button.draw(pros::E_TEXT_SMALL);
-  pros::screen::set_pen(border);
-  pros::screen::draw_rect(button.x1, button.y1, button.x2, button.y2);
-}
-
 // Half-field size in inches (6 tiles × TILE_WIDTH / 2)
 static constexpr double FIELD_HALF = 6.0 * TILE_WIDTH / 2.0; // ≈ 70.866 in
 
@@ -119,8 +113,8 @@ void GuiDebug::DisplayFieldMapper() {
     pros::screen::erase();
     pros::screen::set_eraser(COLOR_ACCENT);
     pros::screen::erase_rect(0, 0, BRAIN_SCREEN_WIDTH - 1, 1);
-    drawMapButton(mapBack, COLOR_ORIGIN);
-    drawMapButton(mapClear, COLOR_DANGER);
+    mapBack.draw(pros::E_TEXT_SMALL, COLOR_ORIGIN);
+    mapClear.draw(pros::E_TEXT_SMALL, COLOR_DANGER);
     pros::screen::set_eraser(COLOR_BG);
     pros::screen::set_pen(COLOR_TEXT);
     pros::screen::print(pros::E_TEXT_MEDIUM, 104, 8, "FIELD MAP");
@@ -268,6 +262,12 @@ void GuiDebug::DisplayFieldMapper() {
   const int dx = displayX;
   int dy = 125;
   const int rowH = 18;
+  auto drawMeasurement = [&](int labelX, int valueX, const char* label, const char* value) {
+    pros::screen::set_pen(COLOR_LABEL_HINT);
+    pros::screen::print(pros::E_TEXT_SMALL, dx + labelX, dy, "%s", label);
+    pros::screen::set_pen(mapMode == MapMode::ARC ? COLOR_MEASURE : COLOR_ACCENT);
+    pros::screen::print(pros::E_TEXT_SMALL, dx + valueX, dy, "%s", value);
+  };
   pros::screen::set_eraser(COLOR_BG);
   if (!full) pros::screen::erase_rect(dx, dy, dx + displayW, 199);
   pros::screen::set_pen(COLOR_ORIGIN);
@@ -287,28 +287,12 @@ void GuiDebug::DisplayFieldMapper() {
       while (deltaTheta < -M_PI) deltaTheta += 2.0 * M_PI;
       double distance = std::sqrt(deltaX * deltaX + deltaY * deltaY);
 
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "X:");
-      pros::screen::set_pen(COLOR_ACCENT);
-      formatValue(deltaX, 2, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, "%s", buf);
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hdg:");
-      pros::screen::set_pen(COLOR_ACCENT);
-      formatValue(deltaTheta * (180.0 / M_PI), 1, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
+      drawMeasurement(0, 16, "X:", formatValue(deltaX, 2, 8));
+      drawMeasurement(130, 166, "Hdg:", formatValue(deltaTheta * (180.0 / M_PI), 1, 8));
       dy += rowH;
 
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Y:");
-      pros::screen::set_pen(COLOR_ACCENT);
-      formatValue(deltaY, 2, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, "%s", buf);
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hyp:");
-      pros::screen::set_pen(COLOR_ACCENT);
-      formatValue(distance, 2, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
+      drawMeasurement(0, 16, "Y:", formatValue(deltaY, 2, 8));
+      drawMeasurement(130, 166, "Hyp:", formatValue(distance, 2, 8));
       dy += rowH;
 
     } else if (arcStartIndex >= 0) {
@@ -325,47 +309,24 @@ void GuiDebug::DisplayFieldMapper() {
       dy += 23;
 
       // Radius + ΔHdg on the same row
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Radius:");
-      pros::screen::set_pen(COLOR_MEASURE);
       if (arcResult.radius > 0.01) {
         formatValue(arcResult.radius, 2, 8);
       } else {
         snprintf(buf, sizeof(buf), "straight");
       }
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, "%s", buf);
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hdg:");
-      pros::screen::set_pen(COLOR_MEASURE);
-      formatValue(arcResult.deltaHeading, 1, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
+      drawMeasurement(0, 60, "Radius:", buf);
+      drawMeasurement(130, 166, "Hdg:", formatValue(arcResult.deltaHeading, 1, 8));
       dy += rowH;
 
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "ArcLen:");
-      pros::screen::set_pen(COLOR_MEASURE);
-      formatValue(arcResult.arcLength, 2, 8);//Arc Length
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, "%s", buf);
+      drawMeasurement(0, 60, "ArcLen:", formatValue(arcResult.arcLength, 2, 8));
       if (arcResult.radius > 0.01) {
-        pros::screen::set_pen(COLOR_LABEL_HINT);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "In:");
-        pros::screen::set_pen(COLOR_MEASURE);
-        formatValue(arcResult.innerRadius, 2, 8);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
+        drawMeasurement(130, 166, "In:", formatValue(arcResult.innerRadius, 2, 8));
       }
       dy += rowH;
 
-      pros::screen::set_pen(COLOR_LABEL_HINT);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Chord:");
-      pros::screen::set_pen(COLOR_MEASURE);
-      formatValue(arcResult.chordLength, 2, 8);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 52, dy, "%s", buf);
+      drawMeasurement(0, 52, "Chord:", formatValue(arcResult.chordLength, 2, 8));
       if (arcResult.radius > 0.01) {
-        pros::screen::set_pen(COLOR_LABEL_HINT);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Out:");
-        pros::screen::set_pen(COLOR_MEASURE);
-        formatValue(arcResult.outerRadius, 2, 8);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
+        drawMeasurement(130, 166, "Out:", formatValue(arcResult.outerRadius, 2, 8));
       }
       dy += rowH;
     } else {
@@ -390,8 +351,8 @@ void GuiDebug::DisplayFieldMapper() {
       static_cast<pros::Color>(selectedStart ? COLOR_BG : COLOR_TEXT)};
   const ui::Button endButton{dx + halfW + BUTTON_GAP, btnY1, dx + displayW, btnY2, endLabel,
       static_cast<pros::Color>(COLOR_PANEL), static_cast<pros::Color>(COLOR_TEXT)};
-  drawMapButton(startButton, selectedStart ? COLOR_ACCENT : COLOR_ORIGIN);
-  drawMapButton(endButton, selectedEnd ? COLOR_ACCENT : COLOR_ORIGIN);
+  startButton.draw(pros::E_TEXT_SMALL, selectedStart ? COLOR_ACCENT : COLOR_ORIGIN);
+  endButton.draw(pros::E_TEXT_SMALL, selectedEnd ? COLOR_ACCENT : COLOR_ORIGIN);
   if (!selectedStart) {
     pros::screen::set_eraser(COLOR_ACCENT);
     pros::screen::erase_rect(dx, btnY1, dx + 2, btnY2);

@@ -76,7 +76,8 @@ void GuiDebug::DisplayDataMenu() {
       std::snprintf(drawnDataValues[row], sizeof(drawnDataValues[row]), "%s", value);
       const int y = 70 + row * DATA_ROW_HEIGHT;
       pros::screen::set_eraser(ui::diagnosticPanel);
-      pros::screen::erase_rect(326, y, 468, y + 20);
+      // Full redraw already cleared the row; updates still clear old, wider numbers.
+      if (!full) pros::screen::erase_rect(326, y, 468, y + 20);
       pros::screen::set_pen(ui::diagnosticAccent);
       pros::screen::print(pros::E_TEXT_MEDIUM, 460 - static_cast<int>(std::strlen(value)) * 12, y + 2, "%s", value);
     }

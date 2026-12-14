@@ -228,7 +228,6 @@ protected:
   std::uint64_t mapSerial = 0;
   std::int64_t mapStartSerial = -1, mapEndSerial = -1;
   std::uint32_t mapReset = 0, seenMapReset = 0, renderPeriodMs = 200;
-  std::uint32_t lastRenderUs = 0, maxRenderUs = 0;
   bool mapCapture = false, registrationsFrozen = false, mapMarkExpired = false;
   bool diagnosticResetting = false, readinessChecked = false, readinessValue = false;
   std::uint32_t readinessTimeMs = 0;
