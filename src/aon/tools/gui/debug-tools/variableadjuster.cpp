@@ -3,187 +3,115 @@
 
 namespace aon {
 
-// Pagination state for variables menu
 static int variablesPage = 0;
 static constexpr int VARS_PER_PAGE = 2;
+static const ui::Button variablesBack{10, 7, 84, 37, "BACK", ui::diagnosticPanel, ui::diagnosticText};
+static const ui::Button variablesMenu{390, 7, 470, 37, "MENU", ui::diagnosticPanel, ui::diagnosticText};
+static const ui::Button variablesPrev{20, 205, 100, 235, "PREV", ui::diagnosticPanel, ui::diagnosticText};
+static const ui::Button variablesNext{380, 205, 460, 235, "NEXT", ui::diagnosticPanel, ui::diagnosticText};
+static constexpr double variableSteps[]{-1.0, -0.1, -0.01, 0.01, 0.1, 1.0};
+
+static ui::Button variableStepButton(int row, int step) {
+  static const char* labels[]{"-1", "-0.1", "-0.01", "+0.01", "+0.1", "+1"};
+  const int x = 22 + 74 * step;
+  const int y = 76 + 74 * row;
+  return {x, y, x + 66, y + 30, labels[step], ui::diagnosticPanel,
+          step < 3 ? ui::diagnosticText : ui::diagnosticAccent};
+}
+
+static void drawVisibleVariableValues(const std::vector<GuiDebug::VariableEntry>& entries) {
+  const int start = variablesPage * VARS_PER_PAGE;
+  const int end = std::min(start + VARS_PER_PAGE, static_cast<int>(entries.size()));
+  for (int i = start; i < end; ++i) {
+    const int y = 48 + 74 * (i - start);
+    char value[32];
+    ui::formatDiagnosticValue(value, sizeof(value), entries[i].get());
+    pros::screen::set_eraser(ui::diagnosticPanel);
+    pros::screen::erase_rect(326, y, 468, y + 20);
+    pros::screen::set_pen(ui::diagnosticAccent);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 460 - static_cast<int>(std::strlen(value)) * 12, y + 2, "%s", value);
+  }
+}
 
 void GuiDebug::DisplayVariablesMenu() {
-  pros::screen::set_eraser(pros::Color::black);
-  pros::screen::erase();
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "VARIABLES");
-
-  // BACK button
-  const int backY1 = 10, backY2 = backY1 + 30;
-  const int backX2 = BRAIN_SCREEN_WIDTH / 2 - 110, backX1 = backX2 - 80;
-  pros::screen::set_eraser(pros::Color::dark_gray);
-  pros::screen::erase_rect(backX1, backY1, backX2, backY2);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, backX1 + 8, backY1 + 8, "BACK");
-
-  // MENU button
-  const int menuY1 = 10, menuY2 = menuY1 + 30;
-  const int menuX1 = BRAIN_SCREEN_WIDTH - 120, menuX2 = BRAIN_SCREEN_WIDTH - 40;
-  pros::screen::set_eraser(pros::Color::dark_gray);
-  pros::screen::erase_rect(menuX1, menuY1, menuX2, menuY2);
-  pros::screen::set_pen(pros::Color::white);
-  pros::screen::print(pros::E_TEXT_MEDIUM, menuX1 + 6, menuY1 + 8, "MENU");
-
-  // Seed variables if needed
+  beginDiagnosticDraw(VARS);
   if (variableEntries.empty() && variableRegister) variableRegister();
-
+  const int totalPages = std::max(1, (static_cast<int>(variableEntries.size()) + VARS_PER_PAGE - 1) / VARS_PER_PAGE);
+  variablesPage = std::clamp(variablesPage, 0, totalPages - 1);
+  pros::screen::set_eraser(ui::diagnosticBackground);
+  pros::screen::erase();
+  variablesBack.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
+  variablesMenu.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
+  pros::screen::set_pen(ui::diagnosticText);
+  pros::screen::print(pros::E_TEXT_MEDIUM, 104, 8, "VARIABLES");
+  pros::screen::set_pen(ui::diagnosticAccent);
+  pros::screen::print(pros::E_TEXT_SMALL, 230, 10, "AON");
+  pros::screen::set_pen(ui::diagnosticMuted);
+  pros::screen::print(pros::E_TEXT_SMALL, 104, 26, "PAGE %d / %d", variablesPage + 1, totalPages);
   if (variableEntries.empty()) {
-    pros::screen::print(pros::E_TEXT_MEDIUM_CENTER, 3, "No Variables Registered");
+    pros::screen::print(pros::E_TEXT_MEDIUM, 96, 100, "No Variables Registered");
     return;
   }
-
-  // Calculate pagination
-  int totalPages = (variableEntries.size() + VARS_PER_PAGE - 1) / VARS_PER_PAGE;
-  if (variablesPage >= totalPages) variablesPage = totalPages - 1;
-  if (variablesPage < 0) variablesPage = 0;
-
-  int startIdx = variablesPage * VARS_PER_PAGE;
-  int endIdx = std::min(startIdx + VARS_PER_PAGE, (int)variableEntries.size());
-
-  // Page indicator
-  pros::screen::set_pen(pros::Color::light_gray);
-  char pageText[32];
-  snprintf(pageText, sizeof(pageText), "Page %d/%d", variablesPage + 1, totalPages);
-  pros::screen::print(pros::E_TEXT_SMALL, BRAIN_SCREEN_WIDTH / 2 - 30, BRAIN_SCREEN_HEIGHT - 20, pageText);
-
-  // PREV button (bottom left)
-  if (variablesPage > 0) {
-    const int prevX1 = 20, prevY1 = BRAIN_SCREEN_HEIGHT - 35;
-    const int prevX2 = prevX1 + 80, prevY2 = prevY1 + 30;
-    pros::screen::set_eraser(pros::Color::dark_gray);
-    pros::screen::erase_rect(prevX1, prevY1, prevX2, prevY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, prevX1 + 12, prevY1 + 8, "PREV");
+  if (variablesPage > 0) variablesPrev.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
+  if (variablesPage < totalPages - 1) variablesNext.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
+  const int start = variablesPage * VARS_PER_PAGE;
+  const int end = std::min(start + VARS_PER_PAGE, static_cast<int>(variableEntries.size()));
+  for (int i = start; i < end; ++i) {
+    const int row = i - start;
+    const int y = 46 + 74 * row;
+    pros::screen::set_eraser(ui::diagnosticPanel);
+    pros::screen::erase_rect(12, y, 468, y + 68);
+    char name[37];
+    std::snprintf(name, sizeof(name), "%s", variableEntries[i].name.c_str());
+    if (variableEntries[i].name.size() > 36) std::memcpy(name + 33, "...", 3);
+    pros::screen::set_pen(ui::diagnosticText);
+    pros::screen::print(pros::E_TEXT_SMALL, 22, y + 4, "%s", name);
+    for (int step = 0; step < 6; ++step)
+      variableStepButton(row, step).draw(pros::E_TEXT_SMALL, ui::diagnosticBorder);
   }
-
-  // NEXT button (bottom right)
-  if (variablesPage < totalPages - 1) {
-    const int nextX1 = BRAIN_SCREEN_WIDTH - 100, nextY1 = BRAIN_SCREEN_HEIGHT - 35;
-    const int nextX2 = nextX1 + 80, nextY2 = nextY1 + 30;
-    pros::screen::set_eraser(pros::Color::dark_gray);
-    pros::screen::erase_rect(nextX1, nextY1, nextX2, nextY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, nextX1 + 12, nextY1 + 8, "NEXT");
-  }
-
-  int y = 50;
-  for (int i = startIdx; i < endIdx; ++i) {
-    const auto& e = variableEntries[i];
-    
-    // Name and current value
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, 20, y, e.name.c_str());
-    pros::screen::print(pros::E_TEXT_MEDIUM, BRAIN_SCREEN_WIDTH - 140, y, "%0.3f", e.get());
-
-    int bx = 20, by = y + 20, bw = 70, bh = 30, gap = 10;
-    ui::Button btns[6];
-    btns[0] = {bx, by, bx+bw, by+bh, "-1",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1.0); }}; bx += bw + gap;
-    btns[1] = {bx, by, bx+bw, by+bh, "-0.1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};  bx += bw + gap;
-    btns[2] = {bx, by, bx+bw, by+bh, "-0.01", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.01); }};
-    bx = BRAIN_SCREEN_WIDTH - (bw * 3 + gap * 2) - 20;
-    btns[3] = {bx, by, bx+bw, by+bh, "+0.01", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.01); }};  bx += bw + gap;
-    btns[4] = {bx, by, bx+bw, by+bh, "+0.1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
-    btns[5] = {bx, by, bx+bw, by+bh, "+1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1.0); }};
-
-    for (auto& btn : btns) btn.draw();
-
-    y += 70;
-  }
+  drawVisibleVariableValues(variableEntries);
 }
 
 void GuiDebug::HandleVariablesMenuTouch() {
   const auto touch = readTouch();
   if (touch.touch_status <= 0) return;
-  
-
-  // MENU button
-  {
-    const int menuY1 = 10, menuY2 = menuY1 + 30;
-    const int menuX1 = BRAIN_SCREEN_WIDTH - 120, menuX2 = BRAIN_SCREEN_WIDTH - 40;
-    if (touch.x >= menuX1 && touch.x <= menuX2 && touch.y >= menuY1 && touch.y <= menuY2) {
-      displayMainMenu();
-      currentScreen = MainMenu;
-      variablesPage = 0;  // Reset page when leaving
-
-      return;
-    }
+  if (variablesMenu.isHit(touch.x, touch.y)) {
+    displayMainMenu();
+    currentScreen = MainMenu;
+    variablesPage = 0;
+    return;
   }
-
-  // BACK button
-  {
-    const int backY1 = 10, backY2 = backY1 + 30;
-    const int backX2 = BRAIN_SCREEN_WIDTH / 2 - 110, backX1 = backX2 - 80;
-    if (touch.x >= backX1 && touch.x <= backX2 && touch.y >= backY1 && touch.y <= backY2) {
-      currentScreen = previousScreen;
-      variablesPage = 0;  // Reset page when leaving
-      if (previousScreen == DebugMenu) DisplayDebugMenu();
-      else if (previousScreen == AutonRunner) DisplayAutonRunner();
-      else if (previousScreen == DATA) DisplayDataMenu();
-
-
-      return;
-    }
+  if (variablesBack.isHit(touch.x, touch.y)) {
+    currentScreen = previousScreen;
+    variablesPage = 0;
+    if (previousScreen == DebugMenu) DisplayDebugMenu();
+    else if (previousScreen == AutonRunner) DisplayAutonRunner();
+    else if (previousScreen == DATA) DisplayDataMenu();
+    return;
   }
-
-  // PREV button
-  {
-    int totalPages = (variableEntries.size() + VARS_PER_PAGE - 1) / VARS_PER_PAGE;
-    if (variablesPage > 0) {
-      const int prevX1 = 20, prevY1 = BRAIN_SCREEN_HEIGHT - 35;
-      const int prevX2 = prevX1 + 80, prevY2 = prevY1 + 30;
-      if (touch.x >= prevX1 && touch.x <= prevX2 && touch.y >= prevY1 && touch.y <= prevY2) {
-        variablesPage--;
-        DisplayVariablesMenu();
-
+  const int totalPages = (static_cast<int>(variableEntries.size()) + VARS_PER_PAGE - 1) / VARS_PER_PAGE;
+  if (variablesPage > 0 && variablesPrev.isHit(touch.x, touch.y)) {
+    --variablesPage;
+    DisplayVariablesMenu();
+    return;
+  }
+  if (variablesPage < totalPages - 1 && variablesNext.isHit(touch.x, touch.y)) {
+    ++variablesPage;
+    DisplayVariablesMenu();
+    return;
+  }
+  const int start = variablesPage * VARS_PER_PAGE;
+  const int end = std::min(start + VARS_PER_PAGE, static_cast<int>(variableEntries.size()));
+  for (int i = start; i < end; ++i) {
+    for (int step = 0; step < 6; ++step) {
+      const auto button = variableStepButton(i - start, step);
+      if (button.isHit(touch.x, touch.y)) {
+        armVariableRepeat(button.x1, button.y1, button.x2, button.y2);
+        variableEntries[i].apply(variableSteps[step]);
+        drawVisibleVariableValues(variableEntries);
         return;
       }
     }
-
-    // NEXT button
-    if (variablesPage < totalPages - 1) {
-      const int nextX1 = BRAIN_SCREEN_WIDTH - 100, nextY1 = BRAIN_SCREEN_HEIGHT - 35;
-      const int nextX2 = nextX1 + 80, nextY2 = nextY1 + 30;
-      if (touch.x >= nextX1 && touch.x <= nextX2 && touch.y >= nextY1 && touch.y <= nextY2) {
-        variablesPage++;
-        DisplayVariablesMenu();
-
-        return;
-      }
-    }
-  }
-
-  // Calculate which variables are on this page
-  int startIdx = variablesPage * VARS_PER_PAGE;
-  int endIdx = std::min(startIdx + VARS_PER_PAGE, (int)variableEntries.size());
-
-  int y = 50;
-  for (int i = startIdx; i < endIdx; ++i) {
-    auto& e = variableEntries[i];
-    int bx = 20, by = y + 20, bw = 70, bh = 30, gap = 10;
-    ui::Button btns[6];
-    btns[0] = {bx, by, bx+bw, by+bh, "-1",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1.0); }}; bx += bw + gap;
-    btns[1] = {bx, by, bx+bw, by+bh, "-0.1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};  bx += bw + gap;
-    btns[2] = {bx, by, bx+bw, by+bh, "-0.01", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.01); }};
-    bx = BRAIN_SCREEN_WIDTH - (bw * 3 + gap * 2) - 20;
-    btns[3] = {bx, by, bx+bw, by+bh, "+0.01", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.01); }};  bx += bw + gap;
-    btns[4] = {bx, by, bx+bw, by+bh, "+0.1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
-    btns[5] = {bx, by, bx+bw, by+bh, "+1",  pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1.0); }};
-
-    for (auto& btn : btns) {
-      if (btn.isHit(touch.x, touch.y)) {
-        armVariableRepeat(btn.x1, btn.y1, btn.x2, btn.y2);
-        if (btn.onPress) btn.onPress();
-        DisplayVariablesMenu();
-
-        return;
-      }
-    }
-    y += 70;
   }
 }
 

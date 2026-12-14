@@ -3,6 +3,9 @@
 #define AON_TOOLS_GUI_LAYOUT_HPP_
 
 #include <cstdint>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include "../../../../api.h"
@@ -46,10 +49,36 @@ class Button {
     pros::screen::print(static_cast<pros::text_format_e_t>(textFmt), textX, textY, label.c_str());
   }
 
+  void draw(int textFmt, std::uint32_t border) const {
+    draw(textFmt);
+    pros::screen::set_pen(border);
+    pros::screen::draw_rect(x1, y1, x2, y2);
+  }
+
   bool isHit(int x, int y) const {
     return (x >= x1 && x <= x2 && y >= y1 && y <= y2);
   }
 };
+
+inline constexpr auto diagnosticBackground = static_cast<pros::Color>(0x0C1510);
+inline constexpr auto diagnosticPanel = static_cast<pros::Color>(0x192A1E);
+inline constexpr auto diagnosticText = static_cast<pros::Color>(0xF0F4E6);
+inline constexpr auto diagnosticAccent = static_cast<pros::Color>(0xC5ED78);
+inline constexpr auto diagnosticMuted = static_cast<pros::Color>(0x9AAE9A);
+inline constexpr std::uint32_t diagnosticBorder = 0x2C4030;
+inline constexpr auto diagnosticDanger = static_cast<pros::Color>(0xD97777);
+inline constexpr auto diagnosticWarning = static_cast<pros::Color>(0xEFBD6A);
+
+// Keep a value inside the ten-character cells, including unusually large values.
+inline void formatDiagnosticValue(char* buffer, std::size_t size, double value) {
+  if (!std::isfinite(value)) {
+    std::snprintf(buffer, size, "--");
+    return;
+  }
+  std::snprintf(buffer, size, "%.3f", value);
+  if (std::strlen(buffer) > 10) std::snprintf(buffer, size, "%.3g", value);
+  if (std::strlen(buffer) > 10) std::snprintf(buffer, size, "%.1g", value);
+}
 
 }  // namespace ui
 
