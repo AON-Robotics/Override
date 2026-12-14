@@ -481,23 +481,25 @@ aon::gui->setMapDataProvider([]() -> aon::Pose {
 ### Screen Layout
 
 ```
-┌────────────────────────────────────────────────────────────┐
-│ [BACK]           FIELD MAPPER                    [CLEAR]   │
-├─────────────────────┬──────────────────────────────────────┤
-│                     │  X:  12.34"                          │
-│   6-tile field      │  Y:  -5.67"                          │
-│   (cyan path,       │  H:  90.0°                           │
-│    yellow arc seg,  │  D:  47.83"                          │
-│    green dot =      │ ────────────────────                 │
-│    arc start)       │  ARC:                                │
-│                     │  Radius: 12.50"  ΔHdg: 90°           │
-│                     │  ArcLen: 19.63"                      │
-│                     │  Chord:  17.68"                      │
-│                     │  Inner: 6.97"  Out: 18.03"           │
-├─────────────────────┼──────────────────────────────────────┤
-│                     │  [MARK S]         [MARK E]           │
-└─────────────────────┴──────────────────────────────────────┘
++----------------------------------------------------------+
+| [BACK] FIELD MAP / AON       [LIVE]              [CLEAR]   |
+|        sample age / missed / overruns                    |
++---------------------+------------------------------------+
+|                     | X / in           Y / in            |
+|   6-tile field      | 12.34            -5.67             |
+|   lime path         | H / deg          D / in            |
+|   amber selection   | 90.0             47.83             |
+|                     |------------------------------------|
+|                     | ARC / in, deg                      |
+|                     | Radius 12.50     Hdg 90.0          |
+|                     | ArcLen 19.63     In   6.97         |
+|                     | Chord  17.68     Out 18.03         |
+|                     | [MARK START]       [MARK END]      |
++---------------------+------------------------------------+
 ```
+
+The square field remains on the left; four pose cards and the current measurement
+share the right panel. Large numbers use compact notation to stay inside their cells.
 
 ### Data Panel
 

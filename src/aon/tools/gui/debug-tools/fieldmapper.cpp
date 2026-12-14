@@ -1,36 +1,53 @@
 #include "../../../../../include/aon/tools/gui/gui-debug.hpp"
 #include "../../../../../include/aon/constants.hpp"
+#include "aon/tools/gui/ui/gui-layout.hpp"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace aon {
 // ============================================================================
 // Field Mapper — color constants
 // ============================================================================
 
-static constexpr uint32_t COLOR_FIELD_BG       = 0x1A1A1A; // field background
-static constexpr uint32_t COLOR_GRID           = 0x333333; // tile grid lines
-static constexpr uint32_t COLOR_ORIGIN         = 0x444444; // field origin cross
-static constexpr uint32_t COLOR_LABEL_DIM      = 0x555555; // placeholder / no-data text
-static constexpr uint32_t COLOR_LABEL_HINT     = 0x888888; // SELECT mode hint text
-static constexpr uint32_t COLOR_BTN_DISPLACE   = 0x005566; // DISPLACE button
-static constexpr uint32_t COLOR_BTN_ARC_IDLE   = 0x005500; // ARC/MARK START inactive
-static constexpr uint32_t COLOR_BTN_END_IDLE   = 0x000055; // MARK END inactive
+static constexpr uint32_t COLOR_BG            = 0x0C1510;
+static constexpr uint32_t COLOR_PANEL         = 0x192A1E;
+static constexpr uint32_t COLOR_TEXT          = 0xF0F4E6;
+static constexpr uint32_t COLOR_ACCENT        = 0xC5ED78;
+static constexpr uint32_t COLOR_MEASURE       = 0xEFBD6A;
+static constexpr uint32_t COLOR_DANGER        = 0xD97777;
+static constexpr uint32_t COLOR_FIELD_BG      = 0x142017; // field background
+static constexpr uint32_t COLOR_GRID          = 0x2C4030; // tile grid lines
+static constexpr uint32_t COLOR_ORIGIN        = 0x36503A; // field origin cross / border
+static constexpr uint32_t COLOR_LABEL_DIM     = 0x819783; // placeholder / no-data text
+static constexpr uint32_t COLOR_LABEL_HINT    = 0x9AAE9A; // units and labels
 
 // ============================================================================
 // Field Mapper — layout constants
 // ============================================================================
 
-// Field view: 200×200 px square, anchored top-left with padding
-static constexpr int  FIELDX1    = 5;    // field view left edge
-static constexpr int  FIELDY1    = 36;   // field view top edge (below 28px header)
-static constexpr int  FSIZE  = 200;  // pixel width/height of the field square
+// Keep the field square and reserve the right panel for pose cards and measurements.
+static constexpr int  FIELDX1    = 12;
+static constexpr int  FIELDY1    = 44;
+static constexpr int  FSIZE      = 184;
 static constexpr int  FIELDX2    = FIELDX1  + FSIZE;
 static constexpr int  FIELDY2    = FIELDY1  + FSIZE;
 
 // Data panel sits to the right of the field view
-static constexpr int  displayX     = FIELDX2 + 8;  // data panel left edge (x=213)
-static constexpr int  displayW     = BRAIN_SCREEN_WIDTH - displayX - 4; // ~263 px
+static constexpr int  displayX     = FIELDX2 + 18;
+static constexpr int  displayW     = BRAIN_SCREEN_WIDTH - displayX - 12;
+static constexpr int  BUTTON_GAP   = 8;
+
+static const ui::Button mapBack{10, 7, 84, 37, "BACK",
+    static_cast<pros::Color>(COLOR_PANEL), static_cast<pros::Color>(COLOR_TEXT)};
+static const ui::Button mapClear{390, 7, 470, 37, "CLEAR",
+    static_cast<pros::Color>(COLOR_BG), static_cast<pros::Color>(COLOR_DANGER)};
+
+static void drawMapButton(const ui::Button& button, uint32_t border) {
+  button.draw(pros::E_TEXT_SMALL);
+  pros::screen::set_pen(border);
+  pros::screen::draw_rect(button.x1, button.y1, button.x2, button.y2);
+}
 
 // Half-field size in inches (6 tiles × TILE_WIDTH / 2)
 static constexpr double FIELD_HALF = 6.0 * TILE_WIDTH / 2.0; // ≈ 70.866 in
@@ -96,15 +113,51 @@ void GuiDebug::DisplayFieldMapper() {
   const bool full = entry || drawnMapReset != mapSnapshot.reset || drawnMapMode != mapMode;
   const bool buttonsChanged = full || drawnMapStart != mapStartSerial || drawnMapEnd != mapEndSerial ||
       drawnArcMeasured != arcMeasured || drawnMarkExpired != mapMarkExpired;
-  const bool changed = full || drawnMapRevision != mapSnapshot.revision ||
-      drawnMapStart != mapStartSerial || drawnMapEnd != mapEndSerial ||
-      drawnArcMeasured != arcMeasured || drawnMarkExpired != mapMarkExpired;
-  if (!changed) {
-    pros::screen::set_eraser(pros::Color::black);
-    pros::screen::erase_rect(95, 24, 385, 35);
-    drawSampleStatus(mapSnapshot.state, mapSchedule.period, 100, 24);
-    return;
+  const bool changed = full || drawnMapRevision != mapSnapshot.revision || buttonsChanged;
+  if (full) {
+    pros::screen::set_eraser(COLOR_BG);
+    pros::screen::erase();
+    pros::screen::set_eraser(COLOR_ACCENT);
+    pros::screen::erase_rect(0, 0, BRAIN_SCREEN_WIDTH - 1, 1);
+    drawMapButton(mapBack, COLOR_ORIGIN);
+    drawMapButton(mapClear, COLOR_DANGER);
+    pros::screen::set_eraser(COLOR_BG);
+    pros::screen::set_pen(COLOR_TEXT);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 104, 8, "FIELD MAP");
+    pros::screen::set_pen(COLOR_ACCENT);
+    pros::screen::print(pros::E_TEXT_SMALL, 230, 10, "AON");
+    pros::screen::set_pen(COLOR_ORIGIN);
+    pros::screen::draw_rect(282, 7, 378, 37);
   }
+
+  // Reserve enough header space for UNAVAILABLE and large timing counters.
+  const auto& state = mapSnapshot.state;
+  const auto age = pros::millis() - state.timeMs;
+  const char* status = sampleStatusLabel(state, mapSchedule.period, age);
+  const bool live = std::strcmp(status, "LIVE") == 0;
+  const auto statusColor = live ? COLOR_ACCENT :
+      state.status == SampleStatus::Invalid || state.status == SampleStatus::Unavailable ? COLOR_DANGER : COLOR_MEASURE;
+  char detail[48];
+  if (state.hasSample) std::snprintf(detail, sizeof(detail), "%lums M%lu O%lu",
+      static_cast<unsigned long>(age), static_cast<unsigned long>(state.missed), static_cast<unsigned long>(state.overruns));
+  else std::snprintf(detail, sizeof(detail), "M%lu O%lu",
+      static_cast<unsigned long>(state.missed), static_cast<unsigned long>(state.overruns));
+  if (std::strlen(detail) > 21) {
+    if (state.hasSample) std::snprintf(detail, sizeof(detail), "%.1gs M%.1g O%.1g",
+        age / 1000.0, double(state.missed), double(state.overruns));
+    else std::snprintf(detail, sizeof(detail), "M%.1g O%.1g", double(state.missed), double(state.overruns));
+  }
+  pros::screen::set_eraser(COLOR_BG);
+  pros::screen::erase_rect(104, 26, 278, 38);
+  pros::screen::set_pen(COLOR_LABEL_HINT);
+  pros::screen::print(pros::E_TEXT_SMALL, 104, 26, "%s", detail);
+  pros::screen::set_eraser(COLOR_PANEL);
+  pros::screen::erase_rect(283, 8, 377, 36);
+  pros::screen::set_pen(statusColor);
+  if (live) pros::screen::fill_circle(302, 22, 3);
+  pros::screen::print(pros::E_TEXT_SMALL, 282 + (96 - int(std::strlen(status)) * 8) / 2, 16, "%s", status);
+  if (!changed) return;
+
   drawnMapRevision = mapSnapshot.revision;
   drawnMapReset = mapSnapshot.reset;
   drawnMapMode = mapMode;
@@ -113,42 +166,16 @@ void GuiDebug::DisplayFieldMapper() {
   const auto& points = mapSnapshot.points;
   const int count = mapSnapshot.count;
   const double totalDist = mapSnapshot.totalDist;
-  if (full) {
-    pros::screen::set_eraser(pros::Color::black);
-    pros::screen::erase();
+  char buf[40];
+  auto formatValue = [&](double value, int decimals, int width) {
+    std::snprintf(buf, sizeof(buf), "%.*f", decimals, value);
+    if (std::strlen(buf) > static_cast<unsigned>(width)) std::snprintf(buf, sizeof(buf), "%.2g", value);
+    if (std::strlen(buf) > static_cast<unsigned>(width)) std::snprintf(buf, sizeof(buf), "%.1g", value);
+    return buf;
+  };
 
-    // Header
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, BRAIN_SCREEN_WIDTH / 2 - 55, 10, "FIELD MAPPER");
-
-    // BACK button
-    const int backX1 = 10, backY1 = 6, backX2 = backX1 + 80, backY2 = backY1 + 28;
-    pros::screen::set_eraser(pros::Color::dark_gray);
-    pros::screen::erase_rect(backX1, backY1, backX2, backY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, backX1 + 10, backY1 + 6, "BACK");
-
-    // CLEAR button
-    const int clearX1 = BRAIN_SCREEN_WIDTH - 90, clearY1 = 6, clearX2 = BRAIN_SCREEN_WIDTH - 10, clearY2 = clearY1 + 28;
-    pros::screen::set_eraser(pros::Color::red);
-    pros::screen::erase_rect(clearX1, clearY1, clearX2, clearY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_MEDIUM, clearX1 + 10, clearY1 + 6, "CLEAR");
-
-  } else {
-    pros::screen::set_eraser(pros::Color::black);
-    pros::screen::erase_rect(0, FIELDY1, FIELDX2 + 2, BRAIN_SCREEN_HEIGHT - 1);
-    pros::screen::erase_rect(displayX, FIELDY1, BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 36);
-    if (buttonsChanged)
-      pros::screen::erase_rect(displayX, BRAIN_SCREEN_HEIGHT - 35, BRAIN_SCREEN_WIDTH - 1, BRAIN_SCREEN_HEIGHT - 1);
-    pros::screen::erase_rect(95, 24, 385, 35);
-  }
-  pros::screen::set_eraser(pros::Color::black);
-  drawSampleStatus(mapSnapshot.state, mapSchedule.period, 100, 24);
-
-  // ── Field view ────────────────────────────────────────────────────────────
   // Outer border
-  pros::screen::set_eraser(pros::Color::dark_gray);
+  pros::screen::set_eraser(COLOR_ORIGIN);
   pros::screen::erase_rect(FIELDX1 - 1, FIELDY1 - 1, FIELDX2 + 1, FIELDY2 + 1);
   // Field background
   pros::screen::set_eraser(COLOR_FIELD_BG);
@@ -181,7 +208,7 @@ void GuiDebug::DisplayFieldMapper() {
       int y1 = fieldToScreenY(points[i].y);
 
       bool inArc = (arcStartIndex >= 0 && i > arcStartIndex);
-      pros::screen::set_pen(inArc ? pros::Color::yellow : pros::Color::cyan);
+      pros::screen::set_pen(inArc ? COLOR_MEASURE : COLOR_ACCENT);
       pros::screen::draw_line(x0, y0, x1, y1);
     }
 
@@ -189,7 +216,7 @@ void GuiDebug::DisplayFieldMapper() {
     if (arcStartIndex >= 0 && arcStartIndex < count) {
       int ax = fieldToScreenX(points[arcStartIndex].x);
       int ay = fieldToScreenY(points[arcStartIndex].y);
-      pros::screen::set_pen(pros::Color::green);
+      pros::screen::set_pen(COLOR_ACCENT);
       pros::screen::draw_pixel(ax, ay);
       pros::screen::draw_pixel(ax + 1, ay);
       pros::screen::draw_pixel(ax, ay + 1);
@@ -206,10 +233,10 @@ void GuiDebug::DisplayFieldMapper() {
     // Heading arrow: theta=0 points in +y direction on field → upward on screen
     // +y on field = -y on screen; +x on field = +x on screen
     const int arrowLen = 10;
-    int arrowTipX = rx + static_cast<int>(std::sin(cur.theta) * arrowLen);
-    int arrowTipY = ry - static_cast<int>(std::cos(cur.theta) * arrowLen);
+    int arrowTipX = std::clamp(rx + static_cast<int>(std::sin(cur.theta) * arrowLen), FIELDX1, FIELDX2);
+    int arrowTipY = std::clamp(ry - static_cast<int>(std::cos(cur.theta) * arrowLen), FIELDY1, FIELDY2);
 
-    pros::screen::set_pen(pros::Color::white);
+    pros::screen::set_pen(COLOR_TEXT);
     pros::screen::draw_line(rx, ry, arrowTipX, arrowTipY);
     // Dot at robot center
     pros::screen::draw_pixel(rx, ry);
@@ -218,60 +245,37 @@ void GuiDebug::DisplayFieldMapper() {
     pros::screen::draw_pixel(rx + 1, ry + 1);
   }
 
-  // ── Data panel ────────────────────────────────────────────────────────────
-  const int dx = displayX;
-  int dy = FIELDY1;
-  const int rowH = 20;
-  pros::screen::set_eraser(pros::Color::black);
-
-  // Current pose values (from last map point, or zeros)
-  double curX = 0.0, curY = 0.0, curHdgDeg = 0.0;
-  if (count > 0) {
-    curX     = points[count - 1].x;
-    curY     = points[count - 1].y;
-    curHdgDeg = points[count - 1].theta * (180.0 / M_PI);
+  const double poseValues[] = {count ? points[count - 1].x : 0.0,
+      count ? points[count - 1].y : 0.0,
+      count ? points[count - 1].theta * (180.0 / M_PI) : 0.0, totalDist};
+  const char* poseLabels[] = {"X / in", "Y / in", "H / deg", "D / in"};
+  for (int i = 0; i < 4; ++i) {
+    const int x = displayX + (i % 2) * 131, y = FIELDY1 + (i / 2) * 40;
+    pros::screen::set_eraser(COLOR_PANEL);
+    if (full) {
+      pros::screen::erase_rect(x, y, x + 123, y + 35);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
+      pros::screen::print(pros::E_TEXT_SMALL, x + 8, y + 2, "%s", poseLabels[i]);
+    }
+    pros::screen::erase_rect(x + 8, y + 15, x + 115, y + 34);
+    pros::screen::set_pen(COLOR_TEXT);
+    pros::screen::print(pros::E_TEXT_MEDIUM, x + 8, y + 15, "%s",
+        count || i == 3 ? formatValue(poseValues[i], i == 2 ? 1 : 2, 8) : "--");
   }
 
-  char buf[40];
-  pros::screen::set_pen(pros::Color::light_gray);
-  pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "X:");
-  pros::screen::set_pen(pros::Color::green);
-  snprintf(buf, sizeof(buf), "%.2f\"", curX);
-  pros::screen::print(pros::E_TEXT_SMALL, dx + 20, dy, buf);
-  dy += rowH;
-
-  pros::screen::set_pen(pros::Color::light_gray);
-  pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Y:");
-  pros::screen::set_pen(pros::Color::green);
-  snprintf(buf, sizeof(buf), "%.2f\"", curY);
-  pros::screen::print(pros::E_TEXT_SMALL, dx + 20, dy, buf);
-  dy += rowH;
-
-  pros::screen::set_pen(pros::Color::light_gray);
-  pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "H:");
-  pros::screen::set_pen(pros::Color::green);
-  snprintf(buf, sizeof(buf), "%.1f" "\xb0", curHdgDeg);
-  pros::screen::print(pros::E_TEXT_SMALL, dx + 20, dy, buf);
-  dy += rowH;
-
-  pros::screen::set_pen(pros::Color::light_gray);
-  pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "D:");
-  pros::screen::set_pen(pros::Color::green);
-  snprintf(buf, sizeof(buf), "%.2f\"", totalDist); // cumulative path distance in inches
-  pros::screen::print(pros::E_TEXT_SMALL, dx + 20, dy, buf);
-  dy += rowH;
-
-  // Separator
-  pros::screen::set_eraser(COLOR_GRID);
-  pros::screen::erase_rect(dx, dy, dx + displayW, dy + 1);
-  pros::screen::set_eraser(pros::Color::black);
-  dy += 6;
-
-  // ── Stats panel ──────────────────────────────────────────────────────────
+  // Marked measurements stay unchanged until another mark, mode or reset.
+  if (!buttonsChanged) return;
+  const int dx = displayX;
+  int dy = 125;
+  const int rowH = 18;
+  pros::screen::set_eraser(COLOR_BG);
+  if (!full) pros::screen::erase_rect(dx, dy, dx + displayW, 199);
+  pros::screen::set_pen(COLOR_ORIGIN);
+  pros::screen::draw_line(dx, 142, dx + displayW, 142);
   if (mapMode == MapMode::DISPLACEMENT) {
-    pros::screen::set_pen(pros::Color::cyan);
-    pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "DISPLACE:");
-    dy += rowH;
+    pros::screen::set_pen(COLOR_ACCENT);
+    pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "DISPLACE / in, deg");
+    dy += 23;
 
     if (mapMeasurementContinuous(arcStartIndex, dispEndIndex)) {
       const auto& startPose = points[arcStartIndex];
@@ -283,148 +287,114 @@ void GuiDebug::DisplayFieldMapper() {
       while (deltaTheta < -M_PI) deltaTheta += 2.0 * M_PI;
       double distance = std::sqrt(deltaX * deltaX + deltaY * deltaY);
 
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "X:");
-      pros::screen::set_pen(pros::Color::cyan);
-      snprintf(buf, sizeof(buf), "%.2f\"", deltaX);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, buf);
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_ACCENT);
+      formatValue(deltaX, 2, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, "%s", buf);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hdg:");
-      pros::screen::set_pen(pros::Color::cyan);
-      snprintf(buf, sizeof(buf), "%.1f" "\xb0", deltaTheta * (180.0 / M_PI));
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, buf);
+      pros::screen::set_pen(COLOR_ACCENT);
+      formatValue(deltaTheta * (180.0 / M_PI), 1, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
       dy += rowH;
 
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Y:");
-      pros::screen::set_pen(pros::Color::cyan);
-      snprintf(buf, sizeof(buf), "%.2f\"", deltaY);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, buf);
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_ACCENT);
+      formatValue(deltaY, 2, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 16, dy, "%s", buf);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hyp:");
-      pros::screen::set_pen(pros::Color::cyan);
-      snprintf(buf, sizeof(buf), "%.2f\"", distance);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, buf);
+      pros::screen::set_pen(COLOR_ACCENT);
+      formatValue(distance, 2, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
       dy += rowH;
 
-      dy += rowH * 2; // padding to match row count
     } else if (arcStartIndex >= 0) {
       pros::screen::set_pen(COLOR_LABEL_DIM);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "-- mark end --");
-      dy += rowH * 3;
     } else {
       pros::screen::set_pen(COLOR_LABEL_DIM);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, mapMarkExpired ? "-- mark expired --" : "-- mark start --");
-      dy += rowH * 3;
     }
   } else if (mapMode == MapMode::ARC) {
     if (arcMeasured && arcResult.valid) {
-      pros::screen::set_pen(pros::Color::yellow);
-      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "ARC:");
-      dy += rowH;
+      pros::screen::set_pen(COLOR_MEASURE);
+      pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "ARC / in, deg");
+      dy += 23;
 
       // Radius + ΔHdg on the same row
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Radius:");
-      pros::screen::set_pen(pros::Color::yellow);
+      pros::screen::set_pen(COLOR_MEASURE);
       if (arcResult.radius > 0.01) {
-        snprintf(buf, sizeof(buf), "%.2f\"", arcResult.radius);
+        formatValue(arcResult.radius, 2, 8);
       } else {
         snprintf(buf, sizeof(buf), "straight");
       }
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, buf);
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, "%s", buf);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Hdg:");
-      pros::screen::set_pen(pros::Color::yellow);
-      snprintf(buf, sizeof(buf), "%.1f" "\xb0", arcResult.deltaHeading);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, buf);
+      pros::screen::set_pen(COLOR_MEASURE);
+      formatValue(arcResult.deltaHeading, 1, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
       dy += rowH;
 
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "ArcLen:");
-      pros::screen::set_pen(pros::Color::yellow);
-      snprintf(buf, sizeof(buf), "%.2f\"", arcResult.arcLength);//Arc Length
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, buf);
+      pros::screen::set_pen(COLOR_MEASURE);
+      formatValue(arcResult.arcLength, 2, 8);//Arc Length
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 60, dy, "%s", buf);
       if (arcResult.radius > 0.01) {
-        pros::screen::set_pen(pros::Color::light_gray);
+        pros::screen::set_pen(COLOR_LABEL_HINT);
         pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "In:");
-        pros::screen::set_pen(pros::Color::yellow);
-        snprintf(buf, sizeof(buf), "%.2f\"", arcResult.innerRadius);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, buf);
+        pros::screen::set_pen(COLOR_MEASURE);
+        formatValue(arcResult.innerRadius, 2, 8);
+        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
       }
       dy += rowH;
 
-      pros::screen::set_pen(pros::Color::light_gray);
+      pros::screen::set_pen(COLOR_LABEL_HINT);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Chord:");
-      pros::screen::set_pen(pros::Color::yellow);
-      snprintf(buf, sizeof(buf), "%.2f\"", arcResult.chordLength);
-      pros::screen::print(pros::E_TEXT_SMALL, dx + 52, dy, buf);
+      pros::screen::set_pen(COLOR_MEASURE);
+      formatValue(arcResult.chordLength, 2, 8);
+      pros::screen::print(pros::E_TEXT_SMALL, dx + 52, dy, "%s", buf);
       if (arcResult.radius > 0.01) {
-        pros::screen::set_pen(pros::Color::light_gray);
+        pros::screen::set_pen(COLOR_LABEL_HINT);
         pros::screen::print(pros::E_TEXT_SMALL, dx + 130, dy, "Out:");
-        pros::screen::set_pen(pros::Color::yellow);
-        snprintf(buf, sizeof(buf), "%.2f\"", arcResult.outerRadius);
-        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, buf);
+        pros::screen::set_pen(COLOR_MEASURE);
+        formatValue(arcResult.outerRadius, 2, 8);
+        pros::screen::print(pros::E_TEXT_SMALL, dx + 166, dy, "%s", buf);
       }
       dy += rowH;
     } else {
       pros::screen::set_pen(COLOR_LABEL_DIM);
       pros::screen::print(pros::E_TEXT_SMALL, dx, dy, mapMarkExpired ? "ARC: mark expired" : "ARC: --");
-      dy += rowH * 4;
     }
   } else {
     // SELECT mode — prompt
     pros::screen::set_pen(COLOR_LABEL_HINT);
-    pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Select mode below:");
-    dy += rowH * 4;
+    pros::screen::print(pros::E_TEXT_SMALL, dx, dy, "Choose a measurement");
   }
 
-  // ── Bottom buttons ────────────────────────────────────────────────────────
-  if (!buttonsChanged) return;
-  const int btnY1 = BRAIN_SCREEN_HEIGHT - 35;
-  const int btnY2 = BRAIN_SCREEN_HEIGHT - 5;
-  const int halfW = (displayW - 6) / 2;
-
-  if (mapMode == MapMode::SELECT) {
-    // [DISPLACE]  [ARC MEAS]
-    pros::screen::set_eraser(COLOR_BTN_DISPLACE);
-    pros::screen::erase_rect(dx, btnY1, dx + halfW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + 4, btnY1 + 8, "DISPLACE");
-
-    pros::screen::set_eraser(COLOR_BTN_ARC_IDLE);
-    pros::screen::erase_rect(dx + halfW + 6, btnY1, dx + displayW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + halfW + 10, btnY1 + 8, "ARC MEAS");
-  } else if (mapMode == MapMode::DISPLACEMENT) {
-    // [MARK START]  [MARK END]
-    uint32_t startColor = (arcStartIndex >= 0) ? static_cast<uint32_t>(pros::Color::dark_green) : COLOR_BTN_ARC_IDLE;
-    pros::screen::set_eraser(startColor);
-    pros::screen::erase_rect(dx, btnY1, dx + halfW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + 4, btnY1 + 8,
-                        (arcStartIndex >= 0) ? "START SET" : "MARK START");
-
-    uint32_t endColor = (dispEndIndex >= 0) ? static_cast<uint32_t>(pros::Color::dark_blue) : COLOR_BTN_END_IDLE;
-    pros::screen::set_eraser(endColor);
-    pros::screen::erase_rect(dx + halfW + 6, btnY1, dx + displayW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + halfW + 10, btnY1 + 8,
-                        (dispEndIndex >= 0) ? "END SET" : "MARK END");
-  } else {
-    // ARC mode — [MARK START]  [MARK END]
-    uint32_t markSColor = (arcStartIndex >= 0) ? static_cast<uint32_t>(pros::Color::dark_green) : COLOR_BTN_ARC_IDLE;
-    pros::screen::set_eraser(markSColor);
-    pros::screen::erase_rect(dx, btnY1, dx + halfW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + 4, btnY1 + 8,
-                        (arcStartIndex >= 0) ? "START SET" : "MARK START");
-
-    uint32_t markEColor = arcMeasured ? static_cast<uint32_t>(pros::Color::dark_blue) : COLOR_BTN_END_IDLE;
-    pros::screen::set_eraser(markEColor);
-    pros::screen::erase_rect(dx + halfW + 6, btnY1, dx + displayW, btnY2);
-    pros::screen::set_pen(pros::Color::white);
-    pros::screen::print(pros::E_TEXT_SMALL, dx + halfW + 10, btnY1 + 8, "MARK END");
+  const int btnY1 = BRAIN_SCREEN_HEIGHT - 35, btnY2 = BRAIN_SCREEN_HEIGHT - 5;
+  const int halfW = (displayW - BUTTON_GAP) / 2;
+  const bool selectedStart = mapMode != MapMode::SELECT && arcStartIndex >= 0;
+  const bool selectedEnd = mapMode == MapMode::DISPLACEMENT ? dispEndIndex >= 0 : arcMeasured;
+  const char* startLabel = mapMode == MapMode::SELECT ? "DISPLACE" : selectedStart ? "START SET" : "MARK START";
+  const char* endLabel = mapMode == MapMode::SELECT ? "ARC MEAS" :
+      mapMode == MapMode::DISPLACEMENT && selectedEnd ? "END SET" : "MARK END";
+  const ui::Button startButton{dx, btnY1, dx + halfW, btnY2, startLabel,
+      static_cast<pros::Color>(selectedStart ? COLOR_ACCENT : COLOR_PANEL),
+      static_cast<pros::Color>(selectedStart ? COLOR_BG : COLOR_TEXT)};
+  const ui::Button endButton{dx + halfW + BUTTON_GAP, btnY1, dx + displayW, btnY2, endLabel,
+      static_cast<pros::Color>(COLOR_PANEL), static_cast<pros::Color>(COLOR_TEXT)};
+  drawMapButton(startButton, selectedStart ? COLOR_ACCENT : COLOR_ORIGIN);
+  drawMapButton(endButton, selectedEnd ? COLOR_ACCENT : COLOR_ORIGIN);
+  if (!selectedStart) {
+    pros::screen::set_eraser(COLOR_ACCENT);
+    pros::screen::erase_rect(dx, btnY1, dx + 2, btnY2);
   }
 }
 
@@ -444,8 +414,7 @@ void GuiDebug::HandleFieldMapperTouch() {
 
   // BACK button
   {
-    const int backX1 = 10, backY1 = 6, backX2 = backX1 + 80, backY2 = backY1 + 28;
-    if (x >= backX1 && x <= backX2 && y >= backY1 && y <= backY2) {
+    if (mapBack.isHit(x, y)) {
       DisplayDebugMenu();
       currentScreen = DebugMenu;
 
@@ -455,9 +424,7 @@ void GuiDebug::HandleFieldMapperTouch() {
 
   // CLEAR button
   {
-    const int clearX1 = BRAIN_SCREEN_WIDTH - 90, clearY1 = 6;
-    const int clearX2 = BRAIN_SCREEN_WIDTH - 10, clearY2 = clearY1 + 28;
-    if (x >= clearX1 && x <= clearX2 && y >= clearY1 && y <= clearY2) {
+    if (mapClear.isHit(x, y)) {
       ClearMapPath();
       DisplayFieldMapper();
 
@@ -469,9 +436,9 @@ void GuiDebug::HandleFieldMapperTouch() {
   {
     const int btnY1 = BRAIN_SCREEN_HEIGHT - 35;
     const int btnY2 = BRAIN_SCREEN_HEIGHT - 5;
-    const int halfW = (displayW - 6) / 2;
+    const int halfW = (displayW - BUTTON_GAP) / 2;
     const int startBtnX2 = displayX + halfW;          // right edge of start button
-    const int endBtnX1   = displayX + halfW + 6;       // left edge of end button
+    const int endBtnX1   = displayX + halfW + BUTTON_GAP;       // left edge of end button
     const int endBtnX2   = displayX + displayW;  // right edge of end button
 
     if (x >= displayX && x <= startBtnX2 && y >= btnY1 && y <= btnY2) {
@@ -521,6 +488,7 @@ void GuiDebug::HandleFieldMapperTouch() {
         if (mapMeasurementContinuous(arcStartIndex, count - 1)) {
           computeArc(points, arcStartIndex, count - 1, arcResult);
           arcMeasured = arcResult.valid;
+          if (arcMeasured) mapEndSerial = static_cast<std::int64_t>(mapSnapshot.firstSerial + count - 1);
         }
       }
       DisplayFieldMapper();

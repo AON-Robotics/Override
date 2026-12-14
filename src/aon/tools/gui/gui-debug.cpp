@@ -386,12 +386,17 @@ bool GuiDebug::beginDiagnosticDraw(GuiScreen screen) {
   return full;
 }
 
-void GuiDebug::drawSampleStatus(const SampleState& state, std::uint32_t period, int x, int y) {
-  const auto age = pros::millis() - state.timeMs;
-  const char* label = state.status == SampleStatus::Waiting ? "WAITING" :
+const char* GuiDebug::sampleStatusLabel(const SampleState& state, std::uint32_t period,
+                                      std::uint32_t age) {
+  return state.status == SampleStatus::Waiting ? "WAITING" :
       state.status == SampleStatus::Invalid ? "INVALID" :
       state.status == SampleStatus::Unavailable ? "UNAVAILABLE" : !state.hasSample ? "WAITING" :
       age >= std::max<std::uint32_t>(500, 3 * period) ? "STALE" : "LIVE";
+}
+
+void GuiDebug::drawSampleStatus(const SampleState& state, std::uint32_t period, int x, int y) {
+  const auto age = pros::millis() - state.timeMs;
+  const char* label = sampleStatusLabel(state, period, age);
   pros::screen::set_pen(pros::Color::yellow);
   if (state.hasSample) pros::screen::print(pros::E_TEXT_SMALL, x, y, "%s %lums M%lu O%lu", label,
       static_cast<unsigned long>(age), static_cast<unsigned long>(state.missed),

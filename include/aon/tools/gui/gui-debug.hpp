@@ -257,6 +257,8 @@ protected:
   void armVariableRepeat(int x1, int y1, int x2, int y2);
   pros::screen_touch_status_s_t readTouch() override { return touchEvent; }
   bool beginDiagnosticDraw(GuiScreen screen);
+  static const char* sampleStatusLabel(const SampleState& state, std::uint32_t period,
+                                     std::uint32_t age);
   void drawSampleStatus(const SampleState& state, std::uint32_t period, int x, int y);
 
   // Override GUI loop to include debug screens
