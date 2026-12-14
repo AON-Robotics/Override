@@ -52,6 +52,7 @@ void GuiDebug::setGraphDataProviders(std::function<double()> getX, std::function
   graphGetX.swap(getX);
   graphGetY.swap(getY);
   graphBufferCount = graphBufferIndex = 0;
+  ++graphRevision;
   ++graphSchedule.generation;
   ++graphSchedule.segment;
   graphSchedule.state = {};
@@ -110,6 +111,7 @@ void GuiDebug::invokeResetHandler() {
   handler();  // Bounded GUI action; never execute user code under the data lock.
   std::lock_guard<pros::Mutex> lock(diagnosticMutex);
   diagnosticResetting = false;
+  renderedScreen = MainMenu;
   for (auto* schedule : {&graphSchedule, &mapSchedule, &dataSchedule}) schedule->next = pros::millis();
 }
 
@@ -128,6 +130,7 @@ void GuiDebug::appendGraph(double x, double y, std::uint32_t timeMs) {
   graphBuffer[graphBufferIndex] = {x, y, timeMs, graphSchedule.segment};
   graphBufferIndex = (graphBufferIndex + 1) % GRAPH_BUFFER_SIZE;
   graphBufferCount = std::min(graphBufferCount + 1, GRAPH_BUFFER_SIZE);
+  ++graphRevision;
 }
 
 void GuiDebug::AddGraphPoint(double x, double y) {
@@ -159,6 +162,7 @@ void GuiDebug::appendMap(double x, double y, double theta, std::uint32_t timeMs)
   mapBufferIndex = (mapBufferIndex + 1) % MAP_BUFFER_SIZE;
   mapBufferCount = std::min(mapBufferCount + 1, MAP_BUFFER_SIZE);
   ++mapSerial;
+  ++mapRevision;
 }
 
 void GuiDebug::AddMapPoint(double x, double y, double theta) {
@@ -176,6 +180,7 @@ void GuiDebug::resetMapData() {
   mapTotalDist = 0;
   mapSerial = 0;
   ++mapReset;
+  ++mapRevision;
   ++mapSchedule.generation;
   ++mapSchedule.segment;
   mapSchedule.state = {};
@@ -279,6 +284,8 @@ void GuiDebug::captureGraphSnapshot() {
   graphSnapshot.count = graphBufferCount;
   graphSnapshot.index = graphBufferIndex;
   graphSnapshot.state = graphSchedule.state;
+  graphSnapshot.revision = graphRevision;
+  graphSnapshot.generation = graphSchedule.generation;
 }
 
 void GuiDebug::captureMapSnapshot() {
@@ -288,6 +295,8 @@ void GuiDebug::captureMapSnapshot() {
     mapSnapshot.firstSerial = mapSerial - mapBufferCount;
     mapSnapshot.totalDist = mapTotalDist;
     mapSnapshot.state = mapSchedule.state;
+    mapSnapshot.revision = mapRevision;
+    mapSnapshot.reset = mapReset;
     for (int i = 0; i < mapBufferCount; ++i) {
       const int index = (mapBufferIndex + MAP_BUFFER_SIZE - mapBufferCount + i) % MAP_BUFFER_SIZE;
       mapSnapshot.points[i] = mapBuffer[index];
@@ -628,7 +637,8 @@ void GuiDebug::mainLoop() {
       repeatArmed = false;
       lastScreen = currentScreen;
       selectDiagnosticScreen(currentScreen);
-      if (currentScreen < DebugMenu || currentScreen > FieldMapper) renderedScreen = MainMenu;
+      if (currentScreen != LiveGraph && currentScreen != FieldMapper && currentScreen != DATA)
+        renderedScreen = MainMenu;
       renderAt = pros::millis();
     }
     if (currentScreen == PiLink) updatePiLink();

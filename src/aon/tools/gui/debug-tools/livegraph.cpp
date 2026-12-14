@@ -6,8 +6,19 @@
 namespace aon {
 
 void GuiDebug::DisplayLiveGraph() {
-  const bool full = beginDiagnosticDraw(LiveGraph);
+  const bool entry = beginDiagnosticDraw(LiveGraph);
   captureGraphSnapshot();
+  const bool full = entry || drawnGraphGeneration != graphSnapshot.generation;
+  const bool changed = full || drawnGraphRevision != graphSnapshot.revision ||
+      drawnGraphAutoScale != graphAutoScale || drawnGraphBounds[0] != graphMinX ||
+      drawnGraphBounds[1] != graphMaxX || drawnGraphBounds[2] != graphMinY ||
+      drawnGraphBounds[3] != graphMaxY;
+  if (!changed) {
+    pros::screen::set_eraser(0x07100D);
+    pros::screen::erase_rect(125, 194, 479, 204);
+    drawSampleStatus(graphSnapshot.state, graphSchedule.period, 125, 194);
+    return;
+  }
   const auto& points = graphSnapshot.points;
   const int count = graphSnapshot.count, writeIndex = graphSnapshot.index;
   if (graphAutoScale && count > 0) {
@@ -24,6 +35,11 @@ void GuiDebug::DisplayLiveGraph() {
     const double yp = std::max(yr * 0.1, (1.0 - yr) * 0.5);
     graphMinX -= xp; graphMaxX += xp; graphMinY -= yp; graphMaxY += yp;
   }
+  drawnGraphRevision = graphSnapshot.revision;
+  drawnGraphGeneration = graphSnapshot.generation;
+  drawnGraphAutoScale = graphAutoScale;
+  drawnGraphBounds[0] = graphMinX; drawnGraphBounds[1] = graphMaxX;
+  drawnGraphBounds[2] = graphMinY; drawnGraphBounds[3] = graphMaxY;
   constexpr std::uint32_t background = 0x07100D, panel = 0x10231B, plot = 0x0B1813;
   constexpr std::uint32_t grid = 0x1B342A, edge = 0x365347;
   constexpr std::uint32_t text = 0xE2F2E9, muted = 0x8AA89A;
@@ -122,10 +138,10 @@ void GuiDebug::DisplayLiveGraph() {
   pros::screen::set_pen(muted);
   pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 40, graphY1 - 5, "%5.1f", graphMaxY);
   pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 40, graphY2 - 5, "%5.1f", graphMinY);
-  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 5, graphY2 + 8, "%.1f", graphMinX);
-  pros::screen::print(pros::E_TEXT_SMALL, graphX2 - 20, graphY2 + 8, "%.1f", graphMaxX);
+  pros::screen::print(pros::E_TEXT_SMALL, graphX1 - 5, graphY2 + 1, "%.1f", graphMinX);
+  pros::screen::print(pros::E_TEXT_SMALL, graphX2 - 20, graphY2 + 1, "%.1f", graphMaxX);
 
-  drawSampleStatus(graphSnapshot.state, graphSchedule.period, 125, 190);
+  drawSampleStatus(graphSnapshot.state, graphSchedule.period, 125, 194);
 
   // Display current values
   pros::screen::set_eraser(panel);

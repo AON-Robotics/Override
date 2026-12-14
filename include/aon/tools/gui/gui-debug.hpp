@@ -188,6 +188,8 @@ protected:
     GraphPoint points[GRAPH_BUFFER_SIZE]{};
     int count = 0, index = 0;
     SampleState state;
+    std::uint64_t revision = 0;
+    std::uint32_t generation = 0;
   } graphSnapshot;
   struct MapSnapshot {
     Pose points[MAP_BUFFER_SIZE]{};
@@ -196,6 +198,8 @@ protected:
     double totalDist = 0;
     std::uint64_t firstSerial = 0;
     SampleState state;
+    std::uint64_t revision = 0;
+    std::uint32_t reset = 0;
   } mapSnapshot;
   struct DataSnapshot {
     double values[6]{};
@@ -203,6 +207,15 @@ protected:
     int first = 0, count = 0;
     SampleState state;
   } dataValues, dataSnapshot;
+  std::uint64_t graphRevision = 0, mapRevision = 0;
+  std::uint64_t drawnGraphRevision = ~std::uint64_t{0}, drawnMapRevision = ~std::uint64_t{0};
+  std::uint32_t drawnGraphGeneration = 0, drawnMapReset = 0;
+  double drawnGraphBounds[4]{};
+  bool drawnGraphAutoScale = false, drawnArcMeasured = false, drawnMarkExpired = false;
+  MapMode drawnMapMode = MapMode::SELECT;
+  std::int64_t drawnMapStart = -2, drawnMapEnd = -2;
+  int drawnDataPage = -1;
+  char drawnDataValues[6][32]{};
   struct GraphProviders { std::function<double()> x, y; };
   std::shared_ptr<const GraphProviders> graphProviders;
   std::shared_ptr<const std::function<Pose()>> mapProvider;

@@ -99,6 +99,9 @@ providers and drawing execute without shared-data locks. Gaps from pauses, reset
 invalid data or missed slots are not joined or added to map distance. Measurement
 marks retain their point identity across buffer wrapping and expire when overwritten.
 CLEAR erases once per press while collection continues, including during a held press.
+Unchanged graph/map content is retained while freshness and age still refresh. Data
+labels and controls redraw on entry/page/reset; changed formatted values clear their
+whole cell. Entry, reset and map mode changes invalidate the affected layout.
 
 Register Data rows before initialization. Providers must read synchronized cached
 sources, with no I/O, sleeps, unbounded lock waits or exceptions; the initial budget is
@@ -114,6 +117,9 @@ freshness. Slow calls are measured after returning; a hung provider cannot be fo
 cancelled, but the GUI can still age the cached data. An explicit autonomous execution
 from AutonRunner remains synchronous; its motion execution priority is preserved and
 background map acquisition remains enabled while the routine runs.
+Source adapters must translate device-specific error sentinels to invalid/unavailable
+results and check source freshness before returning cached values. Repeated finite
+values can describe a stationary robot; the GUI cannot infer source updates from them.
 
 ---
 
