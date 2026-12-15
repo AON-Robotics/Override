@@ -5,31 +5,31 @@ namespace aon {
 
 static int variablesPage = 0;
 static constexpr int VARS_PER_PAGE = 2;
-static const ui::Button variablesBack{10, 7, 84, 37, "BACK", ui::diagnosticPanel, ui::diagnosticText};
-static const ui::Button variablesMenu{390, 7, 470, 37, "MENU", ui::diagnosticPanel, ui::diagnosticText};
-static const ui::Button variablesPrev{20, 205, 100, 235, "PREV", ui::diagnosticPanel, ui::diagnosticText};
-static const ui::Button variablesNext{380, 205, 460, 235, "NEXT", ui::diagnosticPanel, ui::diagnosticText};
+static const ui::Button variablesBack{50, 10, 130, 40, "BACK", pros::Color::dark_gray, pros::Color::white};
+static const ui::Button variablesMenu{360, 10, 440, 40, "MENU", pros::Color::dark_gray, pros::Color::white};
+static const ui::Button variablesPrev{20, 205, 100, 235, "PREV", pros::Color::dark_gray, pros::Color::white};
+static const ui::Button variablesNext{380, 205, 460, 235, "NEXT", pros::Color::dark_gray, pros::Color::white};
 static constexpr double variableSteps[]{-1.0, -0.1, -0.01, 0.01, 0.1, 1.0};
 
 static ui::Button variableStepButton(int row, int step) {
   static const char* labels[]{"-1", "-0.1", "-0.01", "+0.01", "+0.1", "+1"};
   const int x = 22 + 74 * step;
-  const int y = 76 + 74 * row;
-  return {x, y, x + 66, y + 30, labels[step], ui::diagnosticPanel,
-          step < 3 ? ui::diagnosticText : ui::diagnosticAccent};
+  const int y = 70 + 70 * row;
+  return {x, y, x + 66, y + 30, labels[step],
+          step < 3 ? pros::Color::dark_red : pros::Color::dark_green, pros::Color::white};
 }
 
 static void drawVisibleVariableValues(const std::vector<GuiDebug::VariableEntry>& entries) {
   const int start = variablesPage * VARS_PER_PAGE;
   const int end = std::min(start + VARS_PER_PAGE, static_cast<int>(entries.size()));
   for (int i = start; i < end; ++i) {
-    const int y = 48 + 74 * (i - start);
+    const int y = 50 + 70 * (i - start);
     char value[32];
     ui::formatDiagnosticValue(value, sizeof(value), entries[i].get());
-    pros::screen::set_eraser(ui::diagnosticPanel);
+    pros::screen::set_eraser(pros::Color::black);
     pros::screen::erase_rect(326, y, 468, y + 20);
-    pros::screen::set_pen(ui::diagnosticAccent);
-    pros::screen::print(pros::E_TEXT_MEDIUM, 460 - static_cast<int>(std::strlen(value)) * 12, y + 2, "%s", value);
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 340, y, "%s", value);
   }
 }
 
@@ -38,36 +38,32 @@ void GuiDebug::DisplayVariablesMenu() {
   if (variableEntries.empty() && variableRegister) variableRegister();
   const int totalPages = std::max(1, (static_cast<int>(variableEntries.size()) + VARS_PER_PAGE - 1) / VARS_PER_PAGE);
   variablesPage = std::clamp(variablesPage, 0, totalPages - 1);
-  pros::screen::set_eraser(ui::diagnosticBackground);
+  pros::screen::set_eraser(pros::Color::black);
   pros::screen::erase();
-  variablesBack.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
-  variablesMenu.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
-  pros::screen::set_pen(ui::diagnosticText);
-  pros::screen::print(pros::E_TEXT_MEDIUM, 104, 8, "VARIABLES");
-  pros::screen::set_pen(ui::diagnosticAccent);
-  pros::screen::print(pros::E_TEXT_SMALL, 230, 10, "AON");
-  pros::screen::set_pen(ui::diagnosticMuted);
-  pros::screen::print(pros::E_TEXT_SMALL, 104, 26, "PAGE %d / %d", variablesPage + 1, totalPages);
+  variablesBack.draw();
+  variablesMenu.draw();
+  pros::screen::set_pen(pros::Color::white);
+  pros::screen::print(pros::E_TEXT_LARGE_CENTER, 1, "VARIABLES");
+  pros::screen::set_pen(pros::Color::light_gray);
+  pros::screen::print(pros::E_TEXT_SMALL, 210, 220, "Page %d/%d", variablesPage + 1, totalPages);
   if (variableEntries.empty()) {
     pros::screen::print(pros::E_TEXT_MEDIUM, 96, 100, "No Variables Registered");
     return;
   }
-  if (variablesPage > 0) variablesPrev.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
-  if (variablesPage < totalPages - 1) variablesNext.draw(pros::E_TEXT_MEDIUM, ui::diagnosticBorder);
+  if (variablesPage > 0) variablesPrev.draw();
+  if (variablesPage < totalPages - 1) variablesNext.draw();
   const int start = variablesPage * VARS_PER_PAGE;
   const int end = std::min(start + VARS_PER_PAGE, static_cast<int>(variableEntries.size()));
   for (int i = start; i < end; ++i) {
     const int row = i - start;
-    const int y = 46 + 74 * row;
-    pros::screen::set_eraser(ui::diagnosticPanel);
-    pros::screen::erase_rect(12, y, 468, y + 68);
-    char name[37];
+    const int y = 50 + 70 * row;
+    char name[25];
     std::snprintf(name, sizeof(name), "%s", variableEntries[i].name.c_str());
-    if (variableEntries[i].name.size() > 36) std::memcpy(name + 33, "...", 3);
-    pros::screen::set_pen(ui::diagnosticText);
-    pros::screen::print(pros::E_TEXT_SMALL, 22, y + 4, "%s", name);
+    if (variableEntries[i].name.size() > 24) std::memcpy(name + 21, "...", 3);
+    pros::screen::set_pen(pros::Color::white);
+    pros::screen::print(pros::E_TEXT_MEDIUM, 20, y, "%s", name);
     for (int step = 0; step < 6; ++step)
-      variableStepButton(row, step).draw(pros::E_TEXT_SMALL, ui::diagnosticBorder);
+      variableStepButton(row, step).draw();
   }
   drawVisibleVariableValues(variableEntries);
 }
