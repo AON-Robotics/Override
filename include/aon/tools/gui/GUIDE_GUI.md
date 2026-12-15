@@ -65,7 +65,7 @@ When testing routines that depend on odometry, register the callback before star
 ```cpp
 void initialize() {
 #if TESTING_AUTONOMOUS
-  aon::gui->setPoseReadyProvider([] { return drivetrain.hasFreshPose(); });
+  aon::gui->setPoseReadyProvider([] { aon::Pose p; return drivetrain.tryGetFreshPose(p); });
 #endif
   pros::Task guiLoopTask([] { aon::gui->initialize(); });
   // Other initialization follows.
@@ -106,6 +106,12 @@ whole cell. Entry, reset and map mode changes invalidate the affected layout.
 Register Data rows before initialization. Providers must read synchronized cached
 sources, with no I/O, sleeps, unbounded lock waits or exceptions; the initial budget is
 5 ms per acquisition attempt. Captured source objects must outlive in-flight calls.
+For odometry diagnostics, `drivetrain.tryGetFreshPose(pose)` attempts the source
+mutex once without waiting and copies a fresh pose under that same lock. It returns
+`false` on contention, missing/stale data, or absent odometry, leaving the output
+unchanged. Providers must map failure to unavailable readiness or `NAN`, rather
+than publishing that unchanged output as a new sample. Controller getters retain
+their existing behavior.
 After startup, use provider setters instead of directly modifying callbacks/buffers.
 Replacement clears the affected history to avoid mixing sources. `GuiDebug` and its
 sampling task have program lifetime; navigation never creates another task.
@@ -181,14 +187,14 @@ void initialize() {
   });
 
   aon::gui->setDataRegister([]{
-    aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-    aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-    aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+    aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+    aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+    aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
   });
 
   aon::gui->setGraphDataProviders(
-    []() { return drivetrain.getX(); },
-    []() { return drivetrain.getY(); }
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
   );
 
   pros::Task guiLoopTask([]{ aon::gui->initialize(); });
@@ -383,9 +389,9 @@ The Data screen (**Debug Menu → Data**) shows live numeric values with VARS an
 
 ```cpp
 aon::gui->setDataRegister([]{
-  aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-  aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-  aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+  aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+  aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+  aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
 });
 ```
 
@@ -438,8 +444,8 @@ aon::gui->setGraphDataProviders(
 ```cpp
 // Odometry path
 aon::gui->setGraphDataProviders(
-  []() { return drivetrain.getX(); },
-  []() { return drivetrain.getY(); }
+  []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+  []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
 );
 
 // Time vs motor velocity
@@ -459,8 +465,10 @@ The Field Mapper (**Debug Menu → Field Mapper**) draws a top-down trace of the
 
 ```cpp
 aon::gui->setMapDataProvider([]() -> aon::Pose {
-  return {drivetrain.getX(), drivetrain.getY(),
-          drivetrain.getTheta() * M_PI / 180.0};
+  aon::Pose p;
+  if (!drivetrain.tryGetFreshPose(p)) return {NAN, NAN, NAN};
+  p.theta *= M_PI / 180.0;
+  return p;
 });
 ```
 
@@ -580,19 +588,21 @@ void initialize() {
   });
 
   aon::gui->setDataRegister([]{
-    aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-    aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-    aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+    aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+    aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+    aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
   });
 
   aon::gui->setGraphDataProviders(
-    []() { return drivetrain.getX(); },
-    []() { return drivetrain.getY(); }
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
   );
 
   aon::gui->setMapDataProvider([]() -> aon::Pose {
-    return {drivetrain.getX(), drivetrain.getY(),
-            drivetrain.getTheta() * M_PI / 180.0};
+    aon::Pose p;
+    if (!drivetrain.tryGetFreshPose(p)) return {NAN, NAN, NAN};
+    p.theta *= M_PI / 180.0;
+    return p;
   });
 
   aon::gui.RegisterResetHandler("ResetOdom", []{
@@ -755,17 +765,17 @@ aon::gui->setVariableRegister([]{
 ### [Data Menu](#data-menu)
 ```cpp
 aon::gui->setDataRegister([]{  
-  aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-  aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-  aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+  aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+  aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+  aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
 });
 ```
 
 ### [Live Graph](#live-graph)
 ```cpp
 aon::gui->setGraphDataProviders(
-  []() { return drivetrain.getX(); },
-  []() { return drivetrain.getY(); }
+  []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+  []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
 );
 ```
 
@@ -875,15 +885,15 @@ void initialize() {
   
   // Register data entries (optional)
   aon::gui->setDataRegister([]{  
-    aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-    aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-    aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+    aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+    aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+    aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
   });
   
   // Set up live graph (optional)
   aon::gui->setGraphDataProviders(
-    []() { return drivetrain.getX(); },
-    []() { return drivetrain.getY(); }
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
   );
   
   // NOW start the GUI task (initializes and runs the loop)
@@ -1141,8 +1151,8 @@ aon::gui->setGraphDataProviders(
 void initialize() {
   // Graph odometry (X/Y position)
   aon::gui->setGraphDataProviders(
-    []() { return drivetrain.getX(); },
-    []() { return drivetrain.getY(); }
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
   );
 
   pros::Task guiLoopTask([]{ aon::gui->initialize(); });
@@ -1210,9 +1220,9 @@ Notes and tips:
 ### Example: register data entries
 ```cpp
 aon::gui->setDataRegister([]{
-  aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-  aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-  aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+  aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+  aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+  aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
 });
 ```
 
@@ -1289,15 +1299,15 @@ void initialize() {
   
   // Register data entries
   aon::gui->setDataRegister([]{  
-    aon::gui->registerDataEntry("X",       []{ return drivetrain.getX(); });
-    aon::gui->registerDataEntry("Y",       []{ return drivetrain.getY(); });
-    aon::gui->registerDataEntry("Heading", []{ return drivetrain.getTheta(); });
+    aon::gui->registerDataEntry("X",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
+    aon::gui->registerDataEntry("Y",       []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; });
+    aon::gui->registerDataEntry("Heading", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.theta : NAN; });
   });
   
   // Set up live graph
   aon::gui->setGraphDataProviders(
-    []() { return drivetrain.getX(); },
-    []() { return drivetrain.getY(); }
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; },
+    []() { aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.y : NAN; }
   );
 
   aon::gui->registerResetHandler("Reset", []{
@@ -1446,7 +1456,7 @@ This is expected behavior. Execution is **synchronous** — the selected functio
      aon::gui->variableChanger(INCHES, "Distance");
    });
    aon::gui->setDataRegister([]{
-     aon::gui->registerDataEntry("X", []{ return drivetrain.getX(); });
+     aon::gui->registerDataEntry("X", []{ aon::Pose p; return drivetrain.tryGetFreshPose(p) ? p.x : NAN; });
    });
    pros::Task guiLoopTask([]{ aon::gui->initialize(); });
    ```

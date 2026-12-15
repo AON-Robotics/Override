@@ -63,6 +63,15 @@ Pose Odometry::getPose() {
   pose_mutex.give();
   return copy;
 }
+bool Odometry::tryGetFreshPose(Pose& pose) {
+  if (!pose_mutex.take(0)) return false;
+  const bool fresh = poseSource != 0 &&
+                     pros::millis() - lastEstimateMs <= kPoseTimeoutMs;
+  if (fresh) pose = currentPose;
+  pose_mutex.give();
+  return fresh;
+}
+
 double Odometry::getX() { return getPose().x; }
 double Odometry::getY() { return getPose().y; }
 double Odometry::getDegrees() { return getPose().theta; }

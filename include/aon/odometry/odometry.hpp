@@ -110,6 +110,8 @@ namespace aon {
         void resetCurrent(double x, double y, double theta);
         Vector gpsPosition();
         Pose getPose();
+        /// Nonblocking diagnostic read; false if busy or stale, leaving pose unchanged.
+        bool tryGetFreshPose(Pose& pose);
         /// True while any position source is updating.
         bool hasFreshPose();
         bool hasFreshOtos();

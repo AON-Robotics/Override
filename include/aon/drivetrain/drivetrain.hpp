@@ -77,6 +77,9 @@ class Drivetrain {
   void initialize() { this->odometry->initialize(); }
 
   Pose getPose() { return this->odometry->getPose(); }
+  bool tryGetFreshPose(Pose& pose) {
+    return odometry && odometry->tryGetFreshPose(pose);
+  }
   double getX() { return this->odometry->getX(); }
   double getY() { return this->odometry->getY(); }
   double getTheta() { return this->odometry->getDegrees(); }
