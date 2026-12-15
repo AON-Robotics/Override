@@ -80,15 +80,15 @@ void GuiDebug::DisplayVariablesMenu() {
     pros::screen::print(pros::E_TEXT_MEDIUM, 20, y, e.name.c_str());
     pros::screen::print(pros::E_TEXT_MEDIUM, BRAIN_SCREEN_WIDTH - 140, y, "%0.3f", e.get());
 
-    int bx = 20, by = y + 20, bw = 70, bh = 30, gap = 10;
+    int bx = 30, by = y + 20, bw = 60, bh = 30, gap = 12;
     ui::Button btns[6];
-    btns[0] = {bx, by, bx+bw, by+bh, "-1",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1.0); }}; bx += bw + gap;
-    btns[1] = {bx, by, bx+bw, by+bh, "-0.1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};  bx += bw + gap;
-    btns[2] = {bx, by, bx+bw, by+bh, "-0.01", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.01); }};
+    btns[0] = {bx, by, bx+bw, by+bh, "-10",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-10.0); }}; bx += bw + gap;
+    btns[1] = {bx, by, bx+bw, by+bh, "-1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1); }};  bx += bw + gap;
+    btns[2] = {bx, by, bx+bw, by+bh, "-0.1", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};
     bx = BRAIN_SCREEN_WIDTH - (bw * 3 + gap * 2) - 20;
-    btns[3] = {bx, by, bx+bw, by+bh, "+0.01", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.01); }};  bx += bw + gap;
-    btns[4] = {bx, by, bx+bw, by+bh, "+0.1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
-    btns[5] = {bx, by, bx+bw, by+bh, "+1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1.0); }};
+    btns[3] = {bx, by, bx+bw, by+bh, "+0.1", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
+    btns[4] = {bx, by, bx+bw, by+bh, "+1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1); }};  bx += bw + gap;
+    btns[5] = {bx, by, bx+bw, by+bh, "+10",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+10.0); }};
 
     for (auto& btn : btns) btn.draw();
 
@@ -168,15 +168,15 @@ void GuiDebug::HandleVariablesMenuTouch() {
   int y = 50;
   for (int i = startIdx; i < endIdx; ++i) {
     auto& e = variableEntries[i];
-    int bx = 20, by = y + 20, bw = 70, bh = 30, gap = 10;
+    int bx = 30, by = y + 20, bw = 60, bh = 30, gap = 12;
     ui::Button btns[6];
-    btns[0] = {bx, by, bx+bw, by+bh, "-1",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1.0); }}; bx += bw + gap;
-    btns[1] = {bx, by, bx+bw, by+bh, "-0.1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};  bx += bw + gap;
-    btns[2] = {bx, by, bx+bw, by+bh, "-0.01", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.01); }};
+    btns[0] = {bx, by, bx+bw, by+bh, "-10",  pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-10.0); }}; bx += bw + gap;
+    btns[1] = {bx, by, bx+bw, by+bh, "-1",   pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-1); }};  bx += bw + gap;
+    btns[2] = {bx, by, bx+bw, by+bh, "-0.1", pros::Color::dark_red,   pros::Color::white, [&e]() { e.apply(-0.1); }};
     bx = BRAIN_SCREEN_WIDTH - (bw * 3 + gap * 2) - 20;
-    btns[3] = {bx, by, bx+bw, by+bh, "+0.01", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.01); }};  bx += bw + gap;
-    btns[4] = {bx, by, bx+bw, by+bh, "+0.1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
-    btns[5] = {bx, by, bx+bw, by+bh, "+1",  pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1.0); }};
+    btns[3] = {bx, by, bx+bw, by+bh, "+0.1", pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+0.1); }};  bx += bw + gap;
+    btns[4] = {bx, by, bx+bw, by+bh, "+1",   pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+1); }};  bx += bw + gap;
+    btns[5] = {bx, by, bx+bw, by+bh, "+10",  pros::Color::dark_green, pros::Color::white, [&e]() { e.apply(+10.0); }};
 
     for (auto& btn : btns) {
       if (btn.isHit(touch.x, touch.y)) {
