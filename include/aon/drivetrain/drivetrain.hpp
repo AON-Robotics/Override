@@ -137,14 +137,14 @@ class Drivetrain {
   /// @brief Starts the underlying odometry thread
   void initialize() { this->odometry->initialize(); }
 
-  Pose getPose() { return odometry->getPose(); }
-  double getX() { return getPose().x; }
-  double getY() { return getPose().y; }
-  double getTheta() { return getPose().theta; }
+  Pose getPose() { return this->odometry->getPose(); }
+  double getX() { return this->odometry->getX(); }
+  double getY() { return this->odometry->getY(); }
+  double getTheta() { return this->odometry->getDegrees(); }
 
-  void setPose(Pose p) { odometry->resetCurrent(p.x,p.y,p.theta); }
-  void setX(double x) { odometry->SetPosition(x,getY()); }
-  void setY(double y) { odometry->SetPosition(getX(),y); }
+  void setPose(Pose p) { odometry->resetCurrent(p.x, p.y, p.theta); }
+  void setX(double x) { odometry->SetPosition(x, getY()); }
+  void setY(double y) { odometry->SetPosition(getX(), y); }
   void setTheta(double theta) { odometry->setDegrees(theta); }
 
   bool hasFreshPose() { return odometry && odometry->hasFreshPose(); }
@@ -315,10 +315,8 @@ class Drivetrain {
   /// @brief Stops all motors
   virtual void stop();
 
-  /// @brief Request path cancellation from another task. The follow loop stops
-  /// cooperatively after the current command publication. No later command from
-  /// that request may publish once cancellation returns. Use stop() to also send
-  /// immediate zeros; cancellation itself does not write the motors.
+  /// @brief Revoke the path. With an active worker, wait up to 250 ms for
+  /// terminal zeros and handoff. A failed or late stop latches CONTROL_FAILURE.
   void cancelPath();
 
   /// @brief Persistently allow/reject followPath requests at the competition boundary.
@@ -929,7 +927,7 @@ class Drivetrain {
   PathResult executePath(const std::vector<Pose>& path, uint32_t timeoutMs,
                          const std::vector<double>& caps, bool reversed,
                          PathTrace* trace,
-                         uint32_t generation);
+                         uint32_t generation, uint32_t originRevision);
 
  public:
   /// @brief Compatibility wrapper; inspect getPathStatus or use followPath for

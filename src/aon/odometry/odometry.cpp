@@ -237,6 +237,7 @@ void Odometry::resetCurrent(double x, double y, double theta) {
 
 // Called with pose_mutex held.
 void Odometry::resetEstimate(const Pose& pose) {
+  ++originRevision;
   fieldOrigin = pose;
   rawOrigin = rawPose;
   originPending = !hasPacket;

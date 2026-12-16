@@ -4,6 +4,7 @@
 #define AON_SENSING_ODOMETRY_HPP_
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -71,6 +72,7 @@ namespace aon {
         bool imuFusing = false;
         std::uint32_t lastPacketMs = 0;
         std::uint32_t lastEstimateMs = 0;
+        std::atomic<std::uint32_t> originRevision{0};
         bool hasPacket = false;
         bool hasRawPose = false;
         bool originPending = true;
@@ -132,6 +134,8 @@ namespace aon {
         Pose getPose();
         /// Copies a fresh pose and its estimate timestamp (milliseconds) together.
         bool getFreshPose(Pose& pose, std::uint32_t& estimateMs);
+        /// Changes on a field-frame reset, including an acknowledged Pi pose command.
+        std::uint32_t getOriginRevision() const { return originRevision.load(); }
         /// True while any position source is updating.
         bool hasFreshPose();
         bool hasFreshOtos();

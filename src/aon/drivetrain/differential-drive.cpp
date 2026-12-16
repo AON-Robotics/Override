@@ -41,7 +41,8 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
     std::array<Pose,maximumPoints> points;
     std::array<double,maximumPoints> caps;
     size_t count = 0, capCount = 0, captureCapacity = 0;
-    uint32_t timeoutMs = 0, submittedAt = 0, generation = 0;
+    uint32_t timeoutMs = 0, submittedAt = 0, originRevision = 0;
+    std::atomic<uint32_t> generation{0};
     bool reversed = false, hasTrace = false, invalidTrace = false;
     PathResult result;
     PathTrace capture;
@@ -105,7 +106,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
           if (!stale(token) && request.generation==drive.pathCancelGeneration.load()) {
             executed = true;
             result=drive.executePath(path,budget,caps,request.reversed,
-                request.hasTrace ? &request.capture : nullptr,request.generation);
+                request.hasTrace ? &request.capture : nullptr,request.generation,request.originRevision);
           }
         } catch (...) {
           executed = true;
@@ -154,6 +155,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
     uint32_t free=FREE;
     if (!request.token.compare_exchange_strong(free,identity|WRITING)) return rejected;
     request.generation=generation;
+    request.originRevision=drive.odometry ? drive.odometry->getOriginRevision() : 0;
     request.submittedAt=pros::millis(); request.timeoutMs=timeoutMs;
     // Oversize or mismatched inputs reach the original executor as invalid
     // geometry; bounded transfer never reads beyond the caller's containers.
@@ -178,8 +180,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       for (size_t i=0;i<trace->size;++i) storage[i]=request.samples[i];
     }
     // Only the surviving caller may reset manual state after terminal zeros.
-    if (drive.pathOwner.load()==PathOwner::PATH &&
-        generation==drive.pathCancelGeneration.load()) {
+    if (drive.pathOwner.load()==PathOwner::PATH && !stale(identity)) {
       drive.resetPathSlew();
       PathOwner owner = PathOwner::PATH;
       drive.pathOwner.compare_exchange_strong(owner,PathOwner::MANUAL);
@@ -188,8 +189,22 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
     return result;
   }
   bool stopAndWait() override {
-    const auto owner = drive.pathOwner.exchange(PathOwner::STOPPING);
-    if (owner==PathOwner::FAULT || !ready.load()) return stopFailed();
+    // External revocation joins the path's terminal stop. Only mode entry
+    // can take over from a deleted caller and release STOPPING to MANUAL.
+    const uint32_t started = pros::millis();
+    while (true) {
+      const auto owner = drive.pathOwner.load();
+      if (owner==PathOwner::MANUAL) return true;
+      // A delayed waiter can miss MANUAL between two independent requests.
+      if (owner==PathOwner::PATH && request.generation.load()==drive.pathCancelGeneration.load())
+        return true;
+      if (owner==PathOwner::FAULT || uint32_t(pros::millis()-started)>=stopTimeoutMs)
+        return stopFailed();
+      wait();
+    }
+  }
+  bool stopForMode() {
+    if (!ready.load()) return stopFailed();
     const uint32_t started = pros::millis();
     const uint32_t ticket = stopRequested.fetch_add(1) + 1;
     // Outstanding stops must span fewer than 2^31 tickets across rollover.
@@ -217,7 +232,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
       PathOwner stopping = PathOwner::STOPPING;
       return drive.pathOwner.compare_exchange_strong(stopping,PathOwner::MANUAL) || stopFailed();
     }
-    return stopAndWait();
+    return stopForMode();
   }
 };
 
@@ -296,7 +311,7 @@ Drivetrain::PathResult Drivetrain::followPath(const std::vector<Pose>& path, uin
   if (pathWorker && !pathWorker->ownsExecution())
     return pathWorker->follow(path, timeoutMs, caps, reversed, trace);
   const auto result = executePath(path, timeoutMs, caps, reversed, trace,
-                                  pathCancelGeneration.load());
+                                  pathCancelGeneration.load(), odometry ? odometry->getOriginRevision() : 0);
   if (pathOwner.load()!=PathOwner::FAULT) resetPathSlew();
   return result;
 }
@@ -400,7 +415,7 @@ void DifferentialDrive::goToPose(const Pose& pose) {
 
 Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, uint32_t timeoutMs,
     const std::vector<double>& caps, bool reversed,
-    PathTrace* trace, uint32_t generation) {
+    PathTrace* trace, uint32_t generation, uint32_t originRevision) {
   using Status = PurePursuit::Status;
   PathResult result;
   if (pathOwner.load()==PathOwner::FAULT || (pathWorkerRequired && !pathWorker)) {
@@ -427,6 +442,8 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
   const uint32_t started = pros::millis();
   const auto requestStatus = [&] {
     if (pathCancelGeneration.load() != generation) return Status::CANCELLED;
+    // A new coordinate frame can look like travel, even with a fresh timestamp.
+    if (odometry && odometry->getOriginRevision() != originRevision) return Status::CONTROL_FAILURE;
     if (uint32_t(pros::millis()-started) >= timeoutMs)
       return Status::TIMEOUT;
     return Status::RUNNING;
@@ -443,6 +460,8 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
       status = Status::CANCELLED;
     if (pathMotorFailure || pathOwner.load()==PathOwner::FAULT) status = Status::CONTROL_FAILURE;
     const uint32_t finished = pros::millis();
+    if (status == Status::SUCCESS && odometry->getOriginRevision() != originRevision)
+      status = Status::CONTROL_FAILURE;
     // Cooperative I/O may overrun a budget. Once writes return, a known
     // expired deadline must not become SUCCESS; stop errors/cancellation win.
     if (status == Status::SUCCESS &&
