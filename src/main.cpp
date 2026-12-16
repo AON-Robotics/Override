@@ -1,7 +1,24 @@
 #include "../include/main.hpp"
 
+namespace {
+double guiAdjustTestValue = 0.0;
+double guiAdjustTestValue2 = 1.0;
+double guiAdjustTestValue3 = -1.0;
+double guiAdjustTestValue4 = 10.0;
+double guiAdjustTestValue5 = -10.0;
+double guiAdjustTestValue6 = 0.5;
+}
+
 void initialize() {
   aon::InitializeRobotServices();
+  aon::gui->setVariableRegister([] {
+    aon::gui->variableChanger(guiAdjustTestValue, "Test Value");
+    aon::gui->variableChanger(guiAdjustTestValue2, "Test Value 2");
+    aon::gui->variableChanger(guiAdjustTestValue3, "Test Value 3");
+    aon::gui->variableChanger(guiAdjustTestValue4, "Test Value 4");
+    aon::gui->variableChanger(guiAdjustTestValue5, "Test Value 5");
+    aon::gui->variableChanger(guiAdjustTestValue6, "Test Value 6");
+  });
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);
