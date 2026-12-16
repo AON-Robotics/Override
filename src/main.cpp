@@ -3,6 +3,7 @@
 void initialize() {
   if (!drivetrain.initializePathWorker()) return;
   if (!drivetrain.stopPath()) return;
+  aon::InitializeRobotServices();
   pros::Task guiLoopTask([]{aon::gui->initialize();});
   aon::logging::Initialize();
   aon::Configure(false);
