@@ -2,11 +2,13 @@
 #define AON_CONTROLS_SMART_MOTOR_HPP__
 
 #include "pros/motors.hpp"
+#include "pros/rtos.hpp"
+#include <cerrno>
 
 /**
  * SMART_MOTOR
  *
- * Inherits from okapi Motor class and implements moveVelocity
+ * Inherits from PROS Motor class and implements moveVelocity
  * and moveVoltage methods to apply a slew rate and in turn
  * protect our motors from overheating or being damaged over
  * time from drastic changes in current.
@@ -34,7 +36,7 @@ class SmartMotor : public pros::Motor {
     current_velocity = 0;
 
     SetDVoltage(voltage_delta);
-    // Acceleration has units rpm^2/min^2
+    // Acceleration has units RPM/s
     // By default there will be no effect on the Slew Rate Controller
     SetAcceleration(velocity_delta);
 
@@ -58,7 +60,7 @@ class SmartMotor : public pros::Motor {
     acceleration = std::abs(delta_velocity);
   }
 
-  /// @brief Move motor velocity according to slew rate calculations. Slew is in \b rev/min^2
+  /// @brief Move motor velocity according to slew rate calculations. Slew is in \b RPM/s
   /// @param ivelocity – The new motor velocity in \b rpm from -+-100, +-200, or +-600 depending on the motor's gearset
   /// @returns 1 if the operation was successful or PROS_ERR if the operation failed, setting errno.
   std::int32_t move_velocity(std::int16_t ivelocity) {
@@ -96,7 +98,7 @@ class SmartMotor : public pros::Motor {
 /**
  * SMART_MOTOR_GROUP
  *
- * Inherits from okapi MotorGroup class and implements moveVelocity
+ * Inherits from PROS MotorGroup class and implements moveVelocity
  * and moveVoltage methods to apply a slew rate and in turn
  * protect our motors from overheating or being damaged over
  * time from drastic changes in current.
@@ -121,7 +123,7 @@ class SmartMotorGroup : public pros::MotorGroup {
     current_velocity = 0;
 
     SetDVoltage(voltage_delta);
-    // Acceleration has units rpm/min^2
+    // Acceleration has units RPM/s
     // By default there will be no effect on the Slew Rate Controller
     SetAcceleration(velocity_delta);
 
@@ -145,7 +147,28 @@ class SmartMotorGroup : public pros::MotorGroup {
     acceleration = std::fabs(delta_velocity);
   }
 
-  /// @brief Move motor velocity according to slew rate calculations. Slew is in \b rev/min^2
+  /// Reset only after the motion owner confirms a successful stop.
+  void resetSlew() {
+    current_velocity = current_voltage = 0;
+    now = previous_time = pros::micros();
+  }
+
+  /// @brief Publish already profiled RPM without touching caller-owned slew state.
+  std::int32_t moveVelocityDirect(std::int16_t velocity) {
+    const auto count = size();
+    if (count <= 0) { errno = EDOM; return PROS_ERR; }
+    int error = 0;
+    // MotorGroup reports only its first motor's status. Attempt every port,
+    // preserving signed ports so reversed motors retain their configuration.
+    for (uint8_t i = 0; i < count; ++i) {
+      if (pros::c::motor_move_velocity(get_port(i), velocity) != 1 && error == 0)
+        error = errno ? errno : EIO;
+    }
+    if (error) { errno = error; return PROS_ERR; }
+    return 1;
+  }
+
+  /// @brief Move motor velocity according to slew rate calculations. Slew is in \b RPM/s
   /// @param ivelocity – The new motor velocity in \b rpm from -+-100, +-200, or +-600 depending on the motor's gearset
   /// @returns 1 if the operation was successful or PROS_ERR if the operation failed, setting errno.
   std::int32_t move_velocity(std::int16_t ivelocity) {

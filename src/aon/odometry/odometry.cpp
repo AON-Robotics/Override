@@ -123,6 +123,18 @@ bool Odometry::hasFreshPose() {
   return fresh;
 }
 
+bool Odometry::getFreshPose(Pose& pose, std::uint32_t& estimateMs) {
+  pose_mutex.take(TIMEOUT_MAX);
+  const bool fresh = poseSource != 0 &&
+                     pros::millis() - lastEstimateMs <= kPoseTimeoutMs;
+  if (fresh) {
+    pose = currentPose;
+    estimateMs = lastEstimateMs;
+  }
+  pose_mutex.give();
+  return fresh;
+}
+
 bool Odometry::hasFreshOtos() {
   pose_mutex.take(TIMEOUT_MAX);
   const bool fresh = hasPacket && pros::millis() - lastPacketMs <= kPoseTimeoutMs;
@@ -225,6 +237,9 @@ void Odometry::resetCurrent(double x, double y, double theta) {
 
 // Called with pose_mutex held.
 void Odometry::resetEstimate(const Pose& pose) {
+  // Pose readers already hold pose_mutex. Serialize frame changes with path writes only.
+  const std::lock_guard lock(originMutex);
+  ++originRevision;
   fieldOrigin = pose;
   rawOrigin = rawPose;
   originPending = !hasPacket;
