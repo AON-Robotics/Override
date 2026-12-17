@@ -254,11 +254,15 @@ bool Drivetrain::stopPath() {
   return stopped;
 }
 
-PurePursuit::Status Drivetrain::publishPath(uint32_t generation, double left, double right) {
+PurePursuit::Status Drivetrain::publishPath(uint32_t generation, uint32_t originRevision,
+                                          double left, double right) {
   std::lock_guard<pros::Mutex> lock(pathCommandMutex);
   if (pathOwner.load()==PathOwner::FAULT) return PurePursuit::Status::CONTROL_FAILURE;
   if (!pathEnabled.load() || pathCancelGeneration.load() != generation)
     return PurePursuit::Status::CANCELLED;
+  auto frame = odometry->tryLockOrigin();
+  if (!frame || odometry->getOriginRevision() != originRevision)
+    return PurePursuit::Status::CONTROL_FAILURE;
   if (pathMotorFailure || !commandPath(left,right)) {
     pathMotorFailure = true;
     return PurePursuit::Status::CONTROL_FAILURE;
@@ -348,21 +352,24 @@ void DifferentialDrive::tank(const double &left, const double &right){
 }
 
 void DifferentialDrive::setBrakeMode(pros::MotorBrake brakeMode){
-  leftMotors.set_brake_mode(brakeMode);
-  rightMotors.set_brake_mode(brakeMode);
+  leftMotors.set_brake_mode_all(brakeMode);
+  rightMotors.set_brake_mode_all(brakeMode);
 }
 
 void DifferentialDrive::setGearset(pros::MotorGears gearset){
-  leftMotors.set_gearing(gearset);
-  rightMotors.set_gearing(gearset);
+  leftMotors.set_gearing_all(gearset);
+  rightMotors.set_gearing_all(gearset);
 }
 
 void DifferentialDrive::setEncoderUnits(pros::MotorEncoderUnits units){
-  leftMotors.set_encoder_units(units);
-  leftMotors.tare_position();
-  rightMotors.set_encoder_units(units);
-  rightMotors.tare_position();
-  if (odometry) odometry->resetMotorBaselines();
+  const auto resetEncoders = [this, units] {
+    for (auto* motors : {&leftMotors, &rightMotors}) {
+      motors->set_encoder_units_all(units);
+      motors->tare_position_all();
+    }
+  };
+  if (odometry) odometry->resetMotorBaselines(resetEncoders);
+  else resetEncoders();
 }
 
 void DifferentialDrive::setSlewRate(double slew){
@@ -371,9 +378,15 @@ void DifferentialDrive::setSlewRate(double slew){
 }
 
 double DifferentialDrive::getRPM(){
-  double left = leftMotors.get_actual_velocity();
-  double right = rightMotors.get_actual_velocity();
-  return (left + right) / 2;
+  // Give both sides equal weight even when their motor counts differ.
+  const auto mean = [](const SmartMotorGroup& group) {
+    const int count = group.size();
+    if (count <= 0) return double(PROS_ERR_F);
+    double sum = 0;
+    for (int i = 0; i < count; ++i) sum += group.get_actual_velocity(i);
+    return sum / count;
+  };
+  return (mean(leftMotors) + mean(rightMotors)) / 2;
 }
 
 void DifferentialDrive::goToPose(const Pose& pose) {
@@ -506,12 +519,26 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
                                    uint32_t elapsedUs, uint32_t computeUs,
                                    double left, double right) {
     const uint32_t publicationStart = trace ? uint32_t(pros::micros()) : 0;
-    const Status status = publishPath(generation,left,right);
+    const Status status = publishPath(generation,originRevision,left,right);
     record(stage,pose,now,elapsedUs,computeUs,
            trace ? uint32_t(uint32_t(pros::micros())-publicationStart) : 0,
            left,right,status,status == Status::RUNNING);
     return status;
   };
+#if GYRO_ENABLED
+  // Encoder freshness alone can admit movement during IMU calibration.
+  // Stop once while waiting, before starting the controller's sample clock.
+  if (odometry && !odometry->isImuFusing()) {
+    if (const Status status = requestStatus(); status != Status::RUNNING) return finish(status);
+    const Status stopped = publishPath(generation,originRevision,0,0);
+    if (stopped != Status::RUNNING) return finish(stopped);
+    do {
+      pros::delay(10);
+      if (const Status status = requestStatus(); status != Status::RUNNING) return finish(status);
+      if (uint32_t(pros::millis()-started) >= 1000) return finish(Status::CONTROL_FAILURE);
+    } while (!odometry->isImuFusing());
+  }
+#endif
   uint32_t lastTime = uint32_t(pros::micros());
   bool first = true;
   const auto sampleInterval = [&](uint32_t now) {

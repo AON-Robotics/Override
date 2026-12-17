@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <vector>
 #include "../constants.hpp"
@@ -73,6 +74,7 @@ namespace aon {
         std::uint32_t lastPacketMs = 0;
         std::uint32_t lastEstimateMs = 0;
         std::atomic<std::uint32_t> originRevision{0};
+        pros::Mutex originMutex;
         bool hasPacket = false;
         bool hasRawPose = false;
         bool originPending = true;
@@ -136,6 +138,10 @@ namespace aon {
         bool getFreshPose(Pose& pose, std::uint32_t& estimateMs);
         /// Changes on a field-frame reset, including an acknowledged Pi pose command.
         std::uint32_t getOriginRevision() const { return originRevision.load(); }
+        /// Pin the coordinate frame through one motor write. Never wait on a reset.
+        std::unique_lock<pros::Mutex> tryLockOrigin() {
+            return std::unique_lock<pros::Mutex>(originMutex, std::try_to_lock);
+        }
         /// True while any position source is updating.
         bool hasFreshPose();
         bool hasFreshOtos();

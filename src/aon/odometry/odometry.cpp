@@ -237,6 +237,8 @@ void Odometry::resetCurrent(double x, double y, double theta) {
 
 // Called with pose_mutex held.
 void Odometry::resetEstimate(const Pose& pose) {
+  // Pose readers already hold pose_mutex. Serialize frame changes with path writes only.
+  const std::lock_guard lock(originMutex);
   ++originRevision;
   fieldOrigin = pose;
   rawOrigin = rawPose;

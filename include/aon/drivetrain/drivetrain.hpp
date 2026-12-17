@@ -102,7 +102,8 @@ class Drivetrain {
   virtual bool stopPathMotors() { this->motors(0); return true; }
   virtual void resetPathSlew() {} // caller-owned, after accepted terminal zeros
 
-  PurePursuit::Status publishPath(uint32_t generation, double left, double right);
+  PurePursuit::Status publishPath(uint32_t generation, uint32_t originRevision,
+                                  double left, double right);
 
   // Only configurations with validated differential wheel kinematics opt in.
   virtual bool supportsPurePursuit() const { return false; }
@@ -915,6 +916,8 @@ class Drivetrain {
   /// Overlap rejects without disturbing the active owner or its capture/status.
   /// @details Translation uses 5-inch lookahead, 2.5-inch arrival tolerance and
   /// 150ms dwell at <=1in/s and <=5deg/s. Updates accept measured intervals <=50ms.
+  /// With the gyro enabled, startup allows up to 1 second of the path budget
+  /// for a fresh IMU-backed heading before rejecting motion.
   /// @pre Initialize the path worker before competition callbacks;
   /// otherwise the caller must survive execution. Inputs/capture remain alive through return.
   /// Raw/legacy motion writers require separate caller serialization.
