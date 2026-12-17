@@ -73,21 +73,22 @@ std::optional<bool> parseFlag(std::string_view field) {
 
 bool parseTfLuna(std::string_view fields, Packet& packet) {
   const auto id = takeField(fields);
-  if (id != "1" && id != "2") return false;
+  if (id != "tfluna-1" && id != "tfluna-2") return false;
 
   const auto distanceField = takeField(fields);
-  const auto valid = parseFlag(fields);
-  if (!valid.has_value()) return false;
+  const bool valid = fields == "VALID";
+  if (!valid && fields != "INVALID" && fields != "STALE" && fields != "WAITING" &&
+      fields != "UNAVAILABLE") return false;
 
   std::uint16_t distanceCm = 0;
   const auto end = distanceField.data() + distanceField.size();
   const auto result = std::from_chars(distanceField.data(), end, distanceCm);
   if (result.ec != std::errc{} || result.ptr != end) return false;
-  if (*valid ? (distanceCm < 20 || distanceCm > 800) : distanceCm != 0) return false;
+  if (valid ? (distanceCm < 20 || distanceCm > 800) : distanceCm != 0) return false;
 
   packet = {};
   packet.type = Packet::Type::TfLuna;
-  packet.tfLuna = {id == "1" ? TfLunaSensor::One : TfLunaSensor::Two, distanceCm};
+  packet.tfLuna = {id == "tfluna-1" ? TfLunaSensor::One : TfLunaSensor::Two, distanceCm};
   return true;
 }
 
@@ -182,7 +183,7 @@ bool PacketReader::finishLine(Packet& packet) {
 
   line[lineLength] = '\0';
   if (line[0] == 'A') return parseAck({line + 2, lineLength - 2}, packet);
-  if (line[0] == 'L') return parseTfLuna({line + 2, lineLength - 2}, packet);
+  if (line[0] == 'D') return parseTfLuna({line + 2, lineLength - 2}, packet);
   OtosMeasurement pose;
   if (line[0] != 'O' || !parseOtos(line + 2, pose)) return false;
   packet = {Packet::Type::Otos, 0, {}, {}, pose};

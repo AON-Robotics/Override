@@ -218,7 +218,7 @@ void testEndpoint(int speed = 100){
 void autonSafety(){
   while(true){
     while(mainController.get_digital(DIGITAL_X)){
-      STOP();
+       STOP();
     }
     pros::delay(50);
   }

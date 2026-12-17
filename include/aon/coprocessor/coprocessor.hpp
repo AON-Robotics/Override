@@ -105,8 +105,7 @@ enum class TfLunaState { NotSeen, FreshValid, FreshInvalid, Stale };
 
 struct TfLunaReading {
   TfLunaState state = TfLunaState::NotSeen;
-  // Latest distance in whole centimeters, or zero if the sample was invalid or
-  // never received. Use it only in FreshValid state.
+  // Distance in whole centimeters in FreshValid state, otherwise zero.
   std::uint16_t distanceCm = 0;
   // Time since the Brain received the last accepted frame. Zero for NotSeen.
   std::uint64_t ageMs = 0;

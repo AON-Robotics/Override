@@ -22,7 +22,7 @@ ENABLE_BANNER(false)
 namespace aon::coprocessor {
 namespace {
 
-// Three periods at the proposed Pi publish rate of 10 Hz per sensor.
+// Six periods at the Pi's maximum publish rate of 20 Hz per sensor.
 constexpr std::uint64_t kTfLunaTimeoutMs = 300;
 
 // Keep all fields in one lock-free snapshot so autonomous and GUI readers
@@ -270,10 +270,8 @@ TfLunaReading tfLunaReading(TfLunaSensor sensor) {
   if (!sample.seen) return {};
 
   const auto ageMs = nowMs() - sample.receivedMs;
-  auto state = TfLunaState::Stale;
-  if (ageMs < kTfLunaTimeoutMs) {
-    state = sample.distanceCm ? TfLunaState::FreshValid : TfLunaState::FreshInvalid;
-  }
+  if (ageMs >= kTfLunaTimeoutMs) return {TfLunaState::Stale, 0, ageMs};
+  const auto state = sample.distanceCm ? TfLunaState::FreshValid : TfLunaState::FreshInvalid;
   return {state, static_cast<std::uint16_t>(sample.distanceCm), ageMs};
 }
 
