@@ -1,6 +1,5 @@
 #include "../include/main.hpp"
 
-
 void initialize() {
   aon::InitializeRobotServices();
   pros::Task guiLoopTask([]{aon::gui->initialize();});
