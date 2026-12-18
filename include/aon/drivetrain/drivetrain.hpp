@@ -464,37 +464,43 @@ class Drivetrain {
   /// @brief S-graph motion profile for linear movement
   /// @param dist The distance to be moved in \b inches, positive values will move forward and negative values backwards
   /// @param settle If true, robot will stop after movement, if false, it will proceed at a constant speed
-  void driveProfiled(double dist = TILE_WIDTH, bool settle = true) {
-    if (!hasFreshPose()) { stop(); return; }
+  /// @return SUCCESS only if the robot covered `dist` before the deadline; otherwise TIMEOUT, CANCELLED, POSE_LOST or INVALID_TARGET.
+  MovementStatus driveProfiled(double dist = TILE_WIDTH, bool settle = true) {
+    if (!std::isfinite(dist)) { stop(); return MovementStatus::INVALID_TARGET; }
+    if (isCancelled()) { stop(); return MovementStatus::CANCELLED; }
+    if (!hasFreshPose()) { stop(); return MovementStatus::POSE_LOST; }
     if (dist == 0) {
       if (settle) stop();
-      return;
+      return MovementStatus::SUCCESS;   // nothing to move
     }
 
-    const int sign = dist / abs(dist);  // Direction of the movement
-    dist = abs(dist);                   // Setting the magnitude to positive
-    
+    const int sign = dist < 0 ? -1 : 1;  // Direction of the movement
+    dist = std::fabs(dist);              // Setting the magnitude to positive
+
     // Timeout determined experimentally
-    const uint32_t timeoutMs = (dist / 3.0) * 1E3;
     Timer timer;
-    timer.start(timeoutMs);
-    
-    double dt = 0.02;                   // (s)
+    timer.start(toTimeoutMs((dist / 3.0) * 1E3));
+
+    double dt = 0.02;                    // (s)
     double currVelocity = 0;
     double traveledDist = 0;
     Vector startPos = odometry->getPosition();
-    
+
     double now = pros::micros() / 1E6;
     double lastTime = now;
-    
+
     this->yProfile->setVelocity(this->getRPM());
     this->yProfile->setFinalVelocity(settle ? 0 : 100);
 
-    while (traveledDist < dist && !timer.isCompleted()) {
-      if (!hasFreshPose()) { stop(); return; }
+    MovementStatus status = MovementStatus::STALLED;
+    while (true) {
+      if (isCancelled()) { status = MovementStatus::CANCELLED; break; }
+      if (!hasFreshPose()) { status = MovementStatus::POSE_LOST; break; }
       const Pose currentPose = odometry->getPose();
       traveledDist = (Vector().SetPosition(currentPose.x, currentPose.y) - startPos).GetMagnitude();
-      double remainingDist = dist - traveledDist;
+      if (timer.isCompleted()) { status = MovementStatus::TIMEOUT; break; }   // deadline beats arrival
+
+      const double remainingDist = dist - traveledDist;
       now = pros::micros() / 1E6;
       dt = now - lastTime;
       lastTime = now;
@@ -506,12 +512,13 @@ class Drivetrain {
       currVelocity = this->yProfile->update(remainingDist, dt);
       this->motors(sign * currVelocity);
 
-      if (remainingDist <= 0) { break; }  // Overshoot prevention
-
+      if (remainingDist <= 0) { status = MovementStatus::SUCCESS; break; }   // Overshoot prevention
       pros::delay(20);
     }
 
-    if (settle) { this->stop(); }
+    // Any failure stops the robot, even when `settle` is false.
+    if (settle || status != MovementStatus::SUCCESS) this->stop();
+    return status;
   }
 
   /// @brief S-graph motion profile for linear movement
@@ -620,8 +627,19 @@ class Drivetrain {
   /// @param dist The distance to move in \b inches
   /// @param settle If true, robot will stop after movement, if false, it will proceed at a constant speed
   /// @details A positive `dist` makes the robot go forward while a negative `dist` makes the robot go backwards
-  void move(const double &dist = TILE_WIDTH, bool settle = true) { // TODO: change this settle variable to a more direct `double finalVelocity = 0` or similar (ideally same concept just a better name)
-    driveProfiled(dist, settle);
+  MovementStatus move(const double &dist = TILE_WIDTH, bool settle = true) { // TODO: change this settle variable to a more direct `double finalVelocity = 0` or similar (ideally same concept just a better name)
+    return driveProfiled(dist, settle);
+  }
+
+  AlignedMove moveAndAlign(double dist, double targetDeg, const HeadingCorrectionConfig& cfg) {
+    if (!std::isfinite(dist) || !std::isfinite(targetDeg)) { stop(); return {MovementStatus::INVALID_TARGET, HeadingResult::SKIPPED}; }
+    const MovementStatus movement = driveProfiled(dist, /*settle=*/true);   // must settle: a coasting robot can't be aligned
+    return {movement, correctHeading(targetDeg, cfg, movement)};
+  }
+
+  AlignedMove moveAndAlign(double dist, const HeadingCorrectionConfig& cfg) {
+    if (!hasFreshPose()) { stop(); return {MovementStatus::POSE_LOST, HeadingResult::SKIPPED}; }
+    return moveAndAlign(dist, odometry->getDegrees(), cfg);
   }
 
   /// @brief Moves the robot a given distance

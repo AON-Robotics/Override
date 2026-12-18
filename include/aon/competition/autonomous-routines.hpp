@@ -701,9 +701,10 @@ void smallBotRoutine(){
 }
 
 void blackBeard(){
-  drivetrain.resetPose(0, 0, 0);
-  pros::delay(100);
-  drivetrain.goToPose(Pose(18, 0, 0));
+  const Drivetrain::AlignedMove r = drivetrain.moveAndAlign(18, tests::headingLockConfig());
+  pros::lcd::print(4, "move: %s", toString(r.movement));
+  pros::lcd::print(5, "heading: %s", toString(r.heading));
+  if (!r.ok()) return;
 }
 
 void jackSparrow(){
