@@ -11,6 +11,7 @@ bool HDrive::stopPathMotors() {
 
 
 void HDrive::sideways(const double &rpm, const int& delay) {
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->midMotors.move_velocity(rpm);
   if (delay == 0) return;
   pros::delay(delay);
@@ -18,6 +19,7 @@ void HDrive::sideways(const double &rpm, const int& delay) {
 }
 
 void HDrive::tank(const double &left, const double &right){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->leftMotors.move_velocity(left);
   this->rightMotors.move_velocity(right);
 }

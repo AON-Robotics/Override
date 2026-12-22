@@ -48,7 +48,8 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
     PathTrace capture;
     // These containers are accessed only by the persistent executor, or by a
     // live submitter after DONE. They are never modified during request transfer.
-    std::vector<PathSample> samples;
+    std::unique_ptr<PathSample[]> samples;
+    size_t allocated = 0;
   } request;
 
   static void wait() { pros::c::task_delay(1); }
@@ -94,9 +95,13 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
           std::vector<Pose> path(request.points.begin(),request.points.begin()+request.count);
           std::vector<double> caps(request.caps.begin(),request.caps.begin()+request.capCount);
           if (request.hasTrace && !request.invalidTrace) {
-            request.samples.resize(request.captureCapacity);
-            request.capture.samples=request.samples.data();
-            request.capture.capacity=request.samples.size();
+            if (request.captureCapacity > request.allocated) {
+              request.samples.reset();
+              request.samples.reset(new(std::nothrow) PathSample[request.captureCapacity]);
+              request.allocated = request.samples ? request.captureCapacity : 0;
+            }
+            request.capture.samples=request.samples.get();
+            request.capture.capacity=std::min(request.captureCapacity,request.allocated);
           } else if (request.invalidTrace) request.capture.capacity=1;
           const uint32_t spent=uint32_t(pros::millis()-request.submittedAt);
           // Copy/queue time consumes translation's cooperative budget too.
@@ -167,7 +172,7 @@ class Drivetrain::PersistentPathWorker final : public Drivetrain::PathWorker {
     for (size_t i=0;i<request.capCount;++i) request.caps[i]=caps[i];
     request.reversed=reversed;
     request.hasTrace=trace!=nullptr;
-    request.captureCapacity=trace ? trace->capacity : 0;
+    request.captureCapacity=trace ? std::min(trace->capacity,PathTrace::maxWorkerSamples) : 0;
     request.invalidTrace=trace && trace->capacity && !trace->samples;
     request.token.store(identity|READY);
     while (request.token.load()!=(identity|DONE)) wait();
@@ -525,10 +530,15 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
            left,right,status,status == Status::RUNNING);
     return status;
   };
+  constexpr uint32_t lockTimeoutMs = 5; // half a nominal control period
+  constexpr uint32_t maxAgeMs = uint32_t(PurePursuit::maxPathInterval * 1000);
 #if GYRO_ENABLED
   // Encoder freshness alone can admit movement during IMU calibration.
   // Stop once while waiting, before starting the controller's sample clock.
-  if (odometry && !odometry->isImuFusing()) {
+  bool fusing;
+  if (!odometry || !odometry->tryGetImuFusing(fusing,lockTimeoutMs))
+    return finish(Status::CONTROL_FAILURE);
+  if (!fusing) {
     if (const Status status = requestStatus(); status != Status::RUNNING) return finish(status);
     const Status stopped = publishPath(generation,originRevision,0,0);
     if (stopped != Status::RUNNING) return finish(stopped);
@@ -536,7 +546,8 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
       pros::delay(10);
       if (const Status status = requestStatus(); status != Status::RUNNING) return finish(status);
       if (uint32_t(pros::millis()-started) >= 1000) return finish(Status::CONTROL_FAILURE);
-    } while (!odometry->isImuFusing());
+      if (!odometry->tryGetImuFusing(fusing,lockTimeoutMs)) return finish(Status::CONTROL_FAILURE);
+    } while (!fusing);
   }
 #endif
   uint32_t lastTime = uint32_t(pros::micros());
@@ -552,7 +563,8 @@ Drivetrain::PathResult Drivetrain::executePath(const std::vector<Pose>& path, ui
     if (const Status status = requestStatus(); status != Status::RUNNING) return finish(status);
     Pose current;
     uint32_t estimateMs;
-    if (!odometry || !odometry->getFreshPose(current, estimateMs))
+    if (!odometry || !odometry->getFreshPose(current, estimateMs, lockTimeoutMs) ||
+        uint32_t(pros::millis()-estimateMs) > maxAgeMs)
       return finish(Status::CONTROL_FAILURE);
     const uint32_t now = uint32_t(pros::micros());
     const auto [elapsedUs,dt] = sampleInterval(now);

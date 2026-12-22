@@ -12,6 +12,7 @@ bool XDrive::stopPathMotors() {
 
 
 void XDrive::sideways(const double &rpm, const int& delay) {
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->frontLeftMotors.move_velocity(rpm);
   this->frontRightMotors.move_velocity(-rpm);
   this->backLeftMotors.move_velocity(-rpm);
@@ -22,6 +23,7 @@ void XDrive::sideways(const double &rpm, const int& delay) {
 }
 
 void XDrive::tank(const double &left, const double &right){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->frontLeftMotors.move_velocity(left);
   this->backLeftMotors.move_velocity(left);
   this->frontRightMotors.move_velocity(right);
@@ -29,6 +31,7 @@ void XDrive::tank(const double &left, const double &right){
 }
 
 void XDrive::holonomic(const double &forward, const double &sideways, const double &turn){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   Vector direction = Vector().SetPosition(sideways, forward);
   Vector command = translateToMotorCommand(direction);
   double topRightDiag = command.GetX();

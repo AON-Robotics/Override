@@ -75,6 +75,7 @@ class PurePursuit {
   Diagnostics diagnostics; ///< Reset on preparation; refreshed by active updates.
   Pose previousPose; ///< Last accepted update pose; usable only when hasPreviousPose is true.
   std::optional<uint32_t> previousEstimateMs;
+  std::pair<double, double> previousCommand{};
   bool hasPreviousPose = false; ///< First sample cannot witness a gate or earn settlement.
   bool previouslyArrived = false; ///< Both observations must qualify before an interval earns dwell.
   /// @brief Absolute progress ceiling: one initial lookahead plus twice pose travel.
@@ -286,7 +287,9 @@ class PurePursuit {
         points.back() = p; // preserve final heading and stricter duplicate cap
         speedCaps.back() = std::min(speedCaps.back(), cap);
       } else {
-        distances.push_back(distances.empty() ? 0 : distances.back() + distance);
+        const double next = distances.empty() ? 0 : distances.back() + distance;
+        if (!distances.empty() && next <= distances.back()) return pathStatus = Status::INVALID_PATH;
+        distances.push_back(next);
         points.push_back(p); speedCaps.push_back(cap);
       }
     }
@@ -329,11 +332,6 @@ class PurePursuit {
   // Records the new pose and measured speed; the first sample earns no dwell/gate.
   bool observeMotion(const Pose& current, double dt,
                      std::optional<uint32_t> estimateMs, MotionSample& sample) {
-    if (estimateMs && hasPreviousPose && previousEstimateMs) {
-      const uint32_t elapsedMs = *estimateMs - *previousEstimateMs;
-      if (elapsedMs == 0) return true;
-      dt = elapsedMs / 1000.0;
-    }
     previousEstimateMs = estimateMs;
     sample.interval = dt;
     sample.moved = hasPreviousPose ? current.distanceTo(previousPose) : 0;
@@ -508,8 +506,6 @@ class PurePursuit {
         }
         if (ux*vx+uy*vy < -1e-6 || dot < -1e-6) {
           targetDistance = distances[i];
-          // Tiny edges can share a rounded cumulative distance.
-          while (ahead > segment && distances[ahead] == targetDistance) --ahead;
           break;
         }
         ahead = i; // Last vertex strictly before the selected horizon.
@@ -671,6 +667,14 @@ class PurePursuit {
     if (!finitePose(current) || !std::isfinite(dt) || dt <= 0 || dt > maxPathInterval)
       return fail(Status::CONTROL_FAILURE);
 
+    // Odometry normally updates every other poll. Advance profiles and dwell
+    // only once per estimate, using the time between observations.
+    if (estimateMs && hasPreviousPose && previousEstimateMs) {
+      const uint32_t elapsedMs = *estimateMs - *previousEstimateMs;
+      if (elapsedMs == 0) return previousCommand;
+      dt = elapsedMs / 1000.0;
+      if (dt > maxPathInterval) return fail(Status::CONTROL_FAILURE);
+    }
     MotionSample sample;
     if (!observeMotion(current, dt, estimateMs, sample))
       return fail(Status::CONTROL_FAILURE);
@@ -681,12 +685,12 @@ class PurePursuit {
     const PathErrors errors = measurePathErrors(current);
     if (!std::isfinite(errors.endpoint) || !std::isfinite(diagnostics.crossTrack))
       return fail(Status::CONTROL_FAILURE);
-    if (settleTranslation(errors,sample)) return {0, 0};
+    if (settleTranslation(errors,sample)) return previousCommand = {0, 0};
     // Sampled endpoint arrival takes precedence over active-path resolution.
     if (linearDeadband < recoveryResolution)
       return fail(Status::UNSUPPORTED_CONFIGURATION);
     selectLookahead(current,progress,minimumChord,recoveryResolution);
-    return pathCommands(current,errors,dt);
+    return previousCommand = pathCommands(current,errors,dt);
   }
 
   /// @brief Prepare only from IDLE, then update the existing compatibility request.

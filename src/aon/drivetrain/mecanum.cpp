@@ -14,6 +14,7 @@ bool MecanumDrive::stopPathMotors() {
 // TODO: verify implementation with a physical model
 
 void MecanumDrive::sideways(const double &rpm, const int& delay) {
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->frontLeftMotors.move_velocity(rpm);
   this->frontRightMotors.move_velocity(-rpm);
   this->backRightMotors.move_velocity(rpm);
@@ -24,6 +25,7 @@ void MecanumDrive::sideways(const double &rpm, const int& delay) {
 }
 
 void MecanumDrive::tank(const double &left, const double &right){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   this->frontLeftMotors.move_velocity(left);
   this->backLeftMotors.move_velocity(left);
   this->frontRightMotors.move_velocity(right);
@@ -31,6 +33,7 @@ void MecanumDrive::tank(const double &left, const double &right){
 }
 
 void MecanumDrive::holonomic(const double &forward, const double &sideways, const double &turn){
+  if (pathOwner.load()!=PathOwner::MANUAL) return;
   double frontLeft = forward + sideways + turn;
   double frontRight = forward - sideways - turn;
   double backLeft = forward - sideways + turn;

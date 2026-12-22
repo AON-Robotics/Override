@@ -135,7 +135,8 @@ namespace aon {
         Vector gpsPosition();
         Pose getPose();
         /// Copies a fresh pose and its estimate timestamp (milliseconds) together.
-        bool getFreshPose(Pose& pose, std::uint32_t& estimateMs);
+        bool getFreshPose(Pose& pose, std::uint32_t& estimateMs,
+                          std::uint32_t timeoutMs = TIMEOUT_MAX);
         /// Changes on a field-frame reset, including an acknowledged Pi pose command.
         std::uint32_t getOriginRevision() const { return originRevision.load(); }
         /// Pin the coordinate frame through one motor write. Never wait on a reset.
@@ -154,6 +155,8 @@ namespace aon {
         /// Serialize encoder reconfiguration and taring with motor sampling.
         void resetMotorBaselines(const std::function<void()>& resetEncoders = {});
         bool isImuFusing();
+        /// False means the lock timed out. On success, active reports fusion readiness.
+        bool tryGetImuFusing(bool& active, std::uint32_t timeoutMs);
         double getOtosDegrees();
 
 

@@ -123,8 +123,8 @@ bool Odometry::hasFreshPose() {
   return fresh;
 }
 
-bool Odometry::getFreshPose(Pose& pose, std::uint32_t& estimateMs) {
-  pose_mutex.take(TIMEOUT_MAX);
+bool Odometry::getFreshPose(Pose& pose, std::uint32_t& estimateMs, std::uint32_t timeoutMs) {
+  if (!pose_mutex.take(timeoutMs)) return false;
   const bool fresh = poseSource != 0 &&
                      pros::millis() - lastEstimateMs <= kPoseTimeoutMs;
   if (fresh) {
@@ -204,11 +204,15 @@ bool Odometry::holonomicMotorDelta(double& forward, double& right, double& headi
 }
 
 bool Odometry::isImuFusing() {
-  pose_mutex.take(TIMEOUT_MAX);
-  const bool active = poseSource != 0 && imuFusing &&
-                      pros::millis() - lastEstimateMs <= kPoseTimeoutMs;
+  bool active;
+  return tryGetImuFusing(active, TIMEOUT_MAX) && active;
+}
+
+bool Odometry::tryGetImuFusing(bool& active, std::uint32_t timeoutMs) {
+  if (!pose_mutex.take(timeoutMs)) return false;
+  active = poseSource != 0 && imuFusing && pros::millis() - lastEstimateMs <= kPoseTimeoutMs;
   pose_mutex.give();
-  return active;
+  return true;
 }
 
 double Odometry::getOtosDegrees() {

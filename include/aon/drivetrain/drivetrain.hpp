@@ -884,9 +884,11 @@ class Drivetrain {
   /// Caller owns storage for the whole synchronous request. Read only after
   /// followPath returns; this is deliberately not a concurrent ring buffer.
   /// Full/zero-capacity storage drops samples without changing motor behavior.
-  /// Allocate outside the control task; capacity*sizeof(PathSample) is the exact
-  /// sample storage cost. No allocation, formatting or device reads in capture.
+  /// Allocate capacity*sizeof(PathSample) bytes outside the control task.
+  /// The worker retains a separate copy up to 256 KiB so a deleted caller
+  /// cannot invalidate capture. Excess samples or allocation failure count as drops.
   struct PathTrace {
+    static constexpr size_t maxWorkerSamples = 256 * 1024 / sizeof(PathSample);
     PathSample* samples = nullptr;
     size_t capacity = 0;
     size_t size = 0;
